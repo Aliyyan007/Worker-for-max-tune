@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+*.log
+data/
+.tmp/
+.venv-worker/
+bin/
+rootfs/
+*.pem
+*.key
+*.wvd
+__pycache__/
+*.pyc

@@ -1,0 +1,17 @@
+{
+  "name": "maxtune-worker",
+  "version": "1.0.0",
+  "private": true,
+  "description": "MaxTune standalone download worker — prebuilt artifact deploy. See README.md.",
+  "scripts": {
+    "start": "node worker.mjs",
+    "provision": "bash tools/provision-worker.sh"
+  },
+  "dependencies": {
+    "ffmpeg-static": "^5.2.0",
+    "sharp": "^0.35.5"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
