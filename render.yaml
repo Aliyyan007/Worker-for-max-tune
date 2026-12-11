@@ -26,15 +26,24 @@ services:
       # while keeping memory headroom for ffmpeg and decryption tools).
       - key: WORKER_CONCURRENCY
         value: "3"
+      # Keep V8 bounded inside Render's 512Mi free-service container; ffmpeg,
+      # librespot and amdl are separate child processes outside this heap.
+      - key: NODE_OPTIONS
+        value: "--max-old-space-size=256"
       - key: NATIVE_PYTHON
         value: .venv-worker/bin/python
       # Main deployment origin, no trailing slash — for example:
       # https://maxtune.example.com or https://maxtune.onrender.com
       - key: MAXTUNE_MAIN_URL
         sync: false
-      # 32-byte/256-bit shared secret, normally 64 hex characters. Use the same
-      # value as the main deployment's FLEET_SHARED_KEY. Generate with:
+      # 32-byte/256-bit shared secret, normally 64 hex characters. Prefer the
+      # main deployment's split-role WORKER_SHARED_KEY when configured; legacy
+      # one-secret fleets can use FLEET_SHARED_KEY. Generate with:
       # openssl rand -hex 32   (or: node -e "console.log(crypto.randomBytes(32).toString('hex'))")
+      - key: WORKER_SHARED_KEY
+        sync: false
+      # Backward-compatible fallback when the main deployment does not use
+      # split-role secrets. Leave blank for new production fleets.
       - key: FLEET_SHARED_KEY
         sync: false
       # Set to the public URL Render assigns THIS service after creation, e.g.
