@@ -33992,6 +33992,16 @@ function bearerAuthorized(header, expected) {
     crypto13.createHash("sha256").update(expected).digest()
   );
 }
+async function readyRedisReachable() {
+  if (readyRedisProbe && Date.now() - readyRedisProbe.at < READY_REDIS_PROBE_TTL_MS) return readyRedisProbe.ok;
+  try {
+    await cmd("GET", "ready:probe");
+    readyRedisProbe = { at: Date.now(), ok: true };
+  } catch {
+    readyRedisProbe = { at: Date.now(), ok: false };
+  }
+  return readyRedisProbe.ok;
+}
 async function main() {
   if (!queueEnabled()) {
     console.error("UPSTASH_REDIS_URL/UPSTASH_REDIS_TOKEN (or a standby/indexed Upstash pool) not set \u2014 worker cannot start");
@@ -34042,7 +34052,7 @@ async function main() {
   console.log(`[worker] stopped \u2014 active=${active}`);
   process.exit(active ? 1 : 0);
 }
-var CAPS, QUEUES, POLL_MS, IDLE_POLL_MAX_MS, CONFIG_SYNC_INTERVAL_MS, REGISTRY_HEARTBEAT_MS, CONCURRENCY, MAX_ATTEMPTS, INLINE_RESULT_MAX, WORKER_ID, sleep2, stopping, active, wakePending, wakeWaiters, lastConfigVersion, configSyncInFlight, metrics, liveSessions, LIVE_SESSION_TTL_MS, LIVE_IDLE_CLEANUP_MS, LIVE_STREAM_IDLE_TIMEOUT_MS, LIVE_STREAM_MAX_DURATION_MS, LIVE_MAX_STREAMS, LIVE_MIME, PORT, server;
+var CAPS, QUEUES, POLL_MS, IDLE_POLL_MAX_MS, CONFIG_SYNC_INTERVAL_MS, REGISTRY_HEARTBEAT_MS, CONCURRENCY, MAX_ATTEMPTS, INLINE_RESULT_MAX, WORKER_ID, sleep2, stopping, active, wakePending, wakeWaiters, lastConfigVersion, configSyncInFlight, metrics, liveSessions, LIVE_SESSION_TTL_MS, LIVE_IDLE_CLEANUP_MS, LIVE_STREAM_IDLE_TIMEOUT_MS, LIVE_STREAM_MAX_DURATION_MS, LIVE_MAX_STREAMS, LIVE_MIME, PORT, readyRedisProbe, READY_REDIS_PROBE_TTL_MS, server;
 var init_index = __esm({
   async "worker/index.ts"() {
     "use strict";
@@ -34105,6 +34115,8 @@ var init_index = __esm({
       wav: "audio/wav"
     };
     PORT = Number(process.env.PORT ?? 3101);
+    readyRedisProbe = null;
+    READY_REDIS_PROBE_TTL_MS = Math.max(6e4, Number(process.env.READY_REDIS_PROBE_TTL_MS ?? 5 * 6e4) || 5 * 6e4);
     server = http5.createServer(async (req, res) => {
       try {
         const url2 = new URL(req.url ?? "/", "http://localhost");
@@ -34146,9 +34158,10 @@ var init_index = __esm({
         }
         if (url2.pathname === "/ready") {
           const artifactsOk = cacheEnabled() || process.env.NODE_ENV !== "production" || process.env.ALLOW_INLINE_RESULTS === "1";
-          const ok = queueEnabled() && QUEUES.length > 0 && artifactsOk && !stopping;
+          const redisOk = await readyRedisReachable();
+          const ok = queueEnabled() && QUEUES.length > 0 && artifactsOk && redisOk && !stopping;
           res.writeHead(ok ? 200 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-          res.end(JSON.stringify({ ok, queueEnabled: queueEnabled(), queues: QUEUES, redisPool: upstashPoolStatus(), cache: cacheEnabled() ? "r2" : "inline-dev", artifactsOk }));
+          res.end(JSON.stringify({ ok, queueEnabled: queueEnabled(), queues: QUEUES, redis: redisOk, redisCheckedAt: readyRedisProbe?.at, redisPool: upstashPoolStatus(), cache: cacheEnabled() ? "r2" : "inline-dev", artifactsOk }));
           return;
         }
         res.writeHead(200, { "Content-Type": "application/json" });
