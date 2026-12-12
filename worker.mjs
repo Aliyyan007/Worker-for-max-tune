@@ -31589,7 +31589,7 @@ function mirrorProgressRemote(id, p, stageChanged) {
   const now = Date.now();
   const last = remoteProgressAt.get(id) ?? 0;
   const terminal = p.stage === "done" || p.stage === "error";
-  if (!stageChanged && !terminal && now - last < 1e3) return;
+  if (!stageChanged && !terminal && now - last < Math.max(1e3, Number(process.env.PROGRESS_MIRROR_MS ?? 3e3) || 3e3)) return;
   remoteProgressAt.set(id, now);
   jobSet(id, {
     stage: p.stage,
@@ -33886,7 +33886,7 @@ async function processClaim(claim) {
       }
     }).catch(() => {
     });
-  }, 2e3);
+  }, Math.max(1e3, Number(process.env.WORKER_CANCEL_POLL_MS ?? 5e3) || 5e3));
   const hb = setInterval(() => {
     touchInflight(id, WORKER_ID, LEASE_MS, token).then((ok) => {
       if (!ok) ac.abort();
