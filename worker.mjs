@@ -19153,7 +19153,8 @@ __export(queue_exports, {
   retryJob: () => retryJob,
   totalInflightCapacity: () => totalInflightCapacity,
   touchInflight: () => touchInflight,
-  upstashPoolStatus: () => upstashPoolStatus
+  upstashPoolStatus: () => upstashPoolStatus,
+  workerConfigVersion: () => workerConfigVersion
 });
 import crypto2 from "crypto";
 function upstashEndpoints() {
@@ -19433,10 +19434,9 @@ async function recoverDelayedJobs(limit = 50) {
 }
 async function dequeueJob(queues, workerId, leaseMs = LEASE_MS) {
   if (!queueEnabled() || !queues.length) return null;
-  await recoverDelayedJobs().catch(() => 0);
-  for (const q of queues) await recoverStaleJobs(q, 10).catch(() => 0);
+  const maxAttempts = Math.max(1, Number(process.env.JOB_MAX_ATTEMPTS ?? 3) || 3);
   for (let spins = 0; spins < 20; spins++) {
-    const res = await evalScript(CLAIM_LUA, [...queues, INFLIGHT], [workerId, Date.now(), leaseMs, ...queues.map((q) => inflightCapFor(q))]);
+    const res = await evalScript(CLAIM_LUA, [...queues, INFLIGHT, DELAYED], [workerId, Date.now(), leaseMs, ...queues.map((q) => inflightCapFor(q)), maxAttempts]);
     if (!res) break;
     const [id, status, token] = res;
     if (status !== "claimed") continue;
@@ -19541,8 +19541,16 @@ async function deferJobForCapacity(id, error, delayMs, token, maxDefers = Math.m
 }
 async function queuePosition(id, queue) {
   if (!queueEnabled() || !queue) return void 0;
+  const cacheKey = `${queue}:${id}`;
+  const cached = queuePositionCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < QUEUE_POSITION_CACHE_MS) return cached.value;
   const n2 = await evalScript(QUEUE_POSITION_LUA, [queue], [id]).catch(() => null);
-  return n2 == null ? void 0 : Number(n2);
+  const value = n2 == null ? void 0 : Number(n2);
+  queuePositionCache.set(cacheKey, { at: Date.now(), value });
+  if (queuePositionCache.size > 500) {
+    for (const [key, row] of queuePositionCache) if (Date.now() - row.at > 10 * 60 * 1e3) queuePositionCache.delete(key);
+  }
+  return value;
 }
 async function queueDepths() {
   if (!queueEnabled()) return {};
@@ -19561,7 +19569,7 @@ async function queueDepths() {
   };
 }
 async function queueCapacitySnapshot() {
-  if (capacityCache && Date.now() - capacityCache.at < 750) return capacityCache.value;
+  if (capacityCache && Date.now() - capacityCache.at < QUEUE_CAPACITY_CACHE_MS) return capacityCache.value;
   const d2 = await queueDepths();
   const active2 = Number(d2.inflight ?? 0);
   const waiting = Number(d2.generic ?? 0) + Number(d2.apple ?? 0);
@@ -19589,11 +19597,19 @@ async function kvGet(key) {
 }
 async function kvSet(key, value) {
   if (!queueEnabled()) return;
-  await cmd("SET", key, encryptText(value));
+  const encoded = encryptText(value);
+  if (WORKER_CONFIG_SHARED_KEY.test(key)) await evalScript(KV_SET_SHARED_LUA, [key, WORKER_CONFIG_VERSION_KEY], [encoded]);
+  else await cmd("SET", key, encoded);
 }
 async function kvDel(key) {
   if (!queueEnabled()) return;
-  await cmd("DEL", key);
+  if (WORKER_CONFIG_SHARED_KEY.test(key)) await evalScript(KV_DEL_SHARED_LUA, [key, WORKER_CONFIG_VERSION_KEY], []);
+  else await cmd("DEL", key);
+}
+async function workerConfigVersion() {
+  if (!queueEnabled()) return null;
+  const v = await cmd("GET", WORKER_CONFIG_VERSION_KEY);
+  return v == null ? null : String(v);
 }
 async function cacheTouch(objectKey2) {
   if (!queueEnabled()) return;
@@ -19643,7 +19659,7 @@ async function cacheTotal() {
   if (!queueEnabled()) return 0;
   return Number(await cmd("GET", CACHE_TOTAL) ?? 0);
 }
-var UPSTASH_ENDPOINTS, activeEndpointIndex, endpointCooldownUntil, UPSTASH_FAILOVER_COOLDOWN_MS, UPSTASH_RATE_LIMIT_COOLDOWN_MS, QUEUE_GENERIC, QUEUE_APPLE, INFLIGHT, DELAYED, LEASE_MS, GLOBAL_MAX_INFLIGHT, ENC_KEY, SENSITIVE_FIELDS, ENQUEUE_LUA, CLAIM_LUA, RECOVER_LUA, RECOVER_DELAYED_LUA, TOUCH_LUA, TERMINAL_LUA, CANCEL_LUA, RETRY_LUA, CAPACITY_DEFER_LUA, QUEUE_POSITION_LUA, capacityCache, CACHE_INDEX, CACHE_TOTAL, CACHE_META;
+var UPSTASH_ENDPOINTS, activeEndpointIndex, endpointCooldownUntil, UPSTASH_FAILOVER_COOLDOWN_MS, UPSTASH_RATE_LIMIT_COOLDOWN_MS, QUEUE_GENERIC, QUEUE_APPLE, INFLIGHT, DELAYED, LEASE_MS, GLOBAL_MAX_INFLIGHT, ENC_KEY, SENSITIVE_FIELDS, ENQUEUE_LUA, CLAIM_LUA, RECOVER_LUA, RECOVER_DELAYED_LUA, TOUCH_LUA, TERMINAL_LUA, CANCEL_LUA, RETRY_LUA, CAPACITY_DEFER_LUA, QUEUE_POSITION_LUA, queuePositionCache, QUEUE_POSITION_CACHE_MS, capacityCache, QUEUE_CAPACITY_CACHE_MS, WORKER_CONFIG_VERSION_KEY, WORKER_CONFIG_SHARED_KEY, KV_SET_SHARED_LUA, KV_DEL_SHARED_LUA, CACHE_INDEX, CACHE_TOTAL, CACHE_META;
 var init_queue = __esm({
   "lib/queue.ts"() {
     "use strict";
@@ -19674,18 +19690,89 @@ redis.call('EXPIRE', jobkey, ttl)
 return 1
 `;
     CLAIM_LUA = `
-local inflight = KEYS[#KEYS]
+local qcount = #KEYS - 2
+local inflight = KEYS[#KEYS - 1]
+local delayed = KEYS[#KEYS]
 local worker = ARGV[1]
 local now = tonumber(ARGV[2])
 local lease = tonumber(ARGV[3])
+local maxAttempts = tonumber(ARGV[4 + qcount]) or 3
+
+-- Delayed retries/capacity waits are re-armed inside the claim script itself.
+-- REST billing counts one EVAL as one request; folding this maintenance into
+-- the claim prevents idle workers from spending several extra requests on
+-- every otherwise-empty poll.
+local due = redis.call('ZRANGEBYSCORE', delayed, '-inf', now, 'LIMIT', 0, 50)
+for _, did in ipairs(due) do
+  local dkey = 'job:' .. did
+  local dstate = redis.call('HGET', dkey, 'state') or ''
+  local dq = redis.call('HGET', dkey, 'queue') or 'q:dl:generic'
+  redis.call('ZREM', delayed, did)
+  if dstate == 'queued' then
+    redis.call('LPUSH', dq, did)
+  end
+end
+
 -- Per-capability caps: ARGV[3 + qi] is the inflight cap for KEYS[qi]. Counting
 -- the small inflight set once per claim is far cheaper than starving a whole
 -- platform lane behind serialized jobs (apple/spotify) or over-admitting them.
+-- The same scan performs stale-lease recovery atomically, so crashed workers
+-- do not strand jobs even though idle polling is deliberately infrequent.
 local counts = {}
 local members = redis.call('ZRANGE', inflight, 0, -1)
 for _, mid in ipairs(members) do
-  local mq = redis.call('HGET', 'job:' .. mid, 'queue') or ''
-  counts[mq] = (counts[mq] or 0) + 1
+  local mkey = 'job:' .. mid
+  local mq = redis.call('HGET', mkey, 'queue') or ''
+  local mstate = redis.call('HGET', mkey, 'state') or ''
+  local mlease = tonumber(redis.call('HGET', mkey, 'leaseUntil') or '0') or 0
+  if mstate ~= 'processing' then
+    redis.call('ZREM', inflight, mid)
+  elseif mlease <= now then
+    local cancelled = redis.call('HGET', mkey, 'cancelRequested') or ''
+    local attempt = tonumber(redis.call('HGET', mkey, 'attempt') or '1') or 1
+    if cancelled == '1' or cancelled == 'true' then
+      redis.call('HSET', mkey,
+        'state', 'error',
+        'stage', 'error',
+        'error', 'cancelled',
+        'errorKind', 'cancelled',
+        'worker', '',
+        'leaseUntil', 0,
+        'finishedAt', now,
+        'at', now
+      )
+      redis.call('ZREM', inflight, mid)
+      redis.call('HINCRBY', 'stats:jobs', 'failed', 1)
+    elseif attempt >= maxAttempts then
+      redis.call('HSET', mkey,
+        'state', 'error',
+        'stage', 'error',
+        'error', 'worker stopped repeatedly before producing the artifact',
+        'errorKind', 'tool',
+        'worker', '',
+        'leaseUntil', 0,
+        'finishedAt', now,
+        'at', now
+      )
+      redis.call('ZREM', inflight, mid)
+      redis.call('HINCRBY', 'stats:jobs', 'failed', 1)
+    else
+      redis.call('HSET', mkey,
+        'state', 'queued',
+        'stage', 'queued',
+        'worker', '',
+        'leaseUntil', 0,
+        'requeuedAt', now,
+        'at', now
+      )
+      redis.call('HINCRBY', mkey, 'requeueCount', 1)
+      redis.call('ZREM', inflight, mid)
+      redis.call('LPUSH', mq ~= '' and mq or 'q:dl:generic', mid)
+      redis.call('HINCRBY', 'stats:jobs', 'requeued', 1)
+    end
+  else
+    counts[mq] = (counts[mq] or 0) + 1
+  end
 end
 -- Capability queues exist only so specialized workers can subscribe to subsets.
 -- A worker with multiple capabilities must not priority-starve one platform:
@@ -19694,7 +19781,7 @@ end
 local bestq = nil
 local bestid = nil
 local bestcreated = nil
-for qi = 1, #KEYS - 1 do
+for qi = 1, qcount do
   local q = KEYS[qi]
   local cap = tonumber(ARGV[3 + qi]) or 3
   local heads = redis.call('LRANGE', q, -1, -1)
@@ -19722,7 +19809,7 @@ if state ~= 'queued' then
 end
 local notbefore = tonumber(redis.call('HGET', key, 'retryNotBefore') or '0') or 0
 if notbefore > now then
-  redis.call('ZADD', 'q:dl:delayed', notbefore, id)
+  redis.call('ZADD', delayed, notbefore, id)
   return {id, 'delayed'}
 end
 local seq = redis.call('INCR', 'q:dl:claimseq')
@@ -19952,7 +20039,22 @@ if not idx then return nil end
 local len = redis.call('LLEN', q)
 return len - idx
 `;
+    queuePositionCache = /* @__PURE__ */ new Map();
+    QUEUE_POSITION_CACHE_MS = Math.max(500, Number(process.env.QUEUE_POSITION_CACHE_MS ?? 3e3) || 3e3);
     capacityCache = null;
+    QUEUE_CAPACITY_CACHE_MS = Math.max(750, Number(process.env.QUEUE_CAPACITY_CACHE_MS ?? 5e3) || 5e3);
+    WORKER_CONFIG_VERSION_KEY = "worker:configVersion";
+    WORKER_CONFIG_SHARED_KEY = /^(?:pool:tokenPool|session:.+|setting:.+)$/;
+    KV_SET_SHARED_LUA = `
+redis.call('SET', KEYS[1], ARGV[1])
+redis.call('INCR', KEYS[2])
+return 1
+`;
+    KV_DEL_SHARED_LUA = `
+redis.call('DEL', KEYS[1])
+redis.call('INCR', KEYS[2])
+return 1
+`;
     CACHE_INDEX = "cache:index";
     CACHE_TOTAL = "cache:total";
     CACHE_META = (key) => `cache:meta:${key}`;
@@ -20262,7 +20364,7 @@ function load() {
 }
 function mirrorPoolToRedis(force = false) {
   const now = Date.now();
-  if (!force && now - lastPoolMirror < 1e4) return;
+  if (!force && now - lastPoolMirror < 6e4) return;
   lastPoolMirror = now;
   Promise.resolve().then(() => (init_queue(), queue_exports)).then((q) => q.kvSet("pool:tokenPool", JSON.stringify(store.state))).catch(() => {
   });
@@ -20332,14 +20434,23 @@ function setSetting(key, value) {
     fs2.writeFileSync(SETTINGS_FILE, JSON.stringify(settingsStore.values, null, 2), { mode: 384 });
   } catch {
   }
+  primeSharedSettingCache(key, v);
   Promise.resolve().then(() => (init_queue(), queue_exports)).then((q) => q.kvSet(`setting:${key}`, v)).catch(() => {
   });
   return { [key]: settingsStore.values[key] ?? null };
 }
-async function getSettingShared(key) {
+function primeSharedSettingCache(key, value) {
+  sharedSettingCache.set(key, { at: Date.now(), value });
+}
+async function getSettingShared(key, opts = {}) {
+  const cached = sharedSettingCache.get(key);
+  if (!opts.fresh && cached && Date.now() - cached.at < SHARED_SETTING_CACHE_MS) {
+    return cached.value !== null ? cached.value : getSetting(key);
+  }
   try {
     const { kvGet: kvGet2 } = await Promise.resolve().then(() => (init_queue(), queue_exports));
     const v = await kvGet2(`setting:${key}`);
+    sharedSettingCache.set(key, { at: Date.now(), value: v });
     if (v !== null) return v;
   } catch {
   }
@@ -20352,6 +20463,7 @@ async function hydrateSettingsFromRedis() {
     const { kvGet: kvGet2 } = await Promise.resolve().then(() => (init_queue(), queue_exports));
     for (const key of SETTABLE_KEYS) {
       const v = await kvGet2(`setting:${key}`);
+      sharedSettingCache.set(key, { at: Date.now(), value: v });
       if (v !== null && settingsStore.values[key] !== v) {
         if (v) settingsStore.values[key] = v;
         else delete settingsStore.values[key];
@@ -20474,7 +20586,7 @@ function tokensFor(platform, envVar) {
   if (env && !pool.includes(env)) pool.push(env);
   return pool;
 }
-var FILE, store, saveTimer, lastPoolMirror, mask, SETTINGS_FILE, settingsStore, SETTABLE_KEYS, admin;
+var FILE, store, saveTimer, lastPoolMirror, mask, SETTINGS_FILE, settingsStore, SETTABLE_KEYS, sharedSettingCache, SHARED_SETTING_CACHE_MS, admin;
 var init_token_pool = __esm({
   "lib/token-pool.ts"() {
     "use strict";
@@ -20486,6 +20598,8 @@ var init_token_pool = __esm({
     SETTINGS_FILE = path.join(process.cwd(), "data", "settings.json");
     settingsStore = globalThis.__serverSettings ??= { values: {}, loaded: false };
     SETTABLE_KEYS = /* @__PURE__ */ new Set(["appleWrapperUrl", "tidalRefreshToken", "siteNote"]);
+    sharedSettingCache = /* @__PURE__ */ new Map();
+    SHARED_SETTING_CACHE_MS = Math.max(1e3, Number(process.env.SHARED_SETTING_CACHE_MS ?? 6e4) || 6e4);
     admin = {
       stats(jobs2) {
         load();
@@ -21709,6 +21823,7 @@ function tidalSessionStore(fields) {
       admin.setSetting("tidalRefreshToken", fields.refresh_token);
     } catch {
     }
+    primeSharedSettingCache("tidalRefreshToken", fields.refresh_token);
     try {
       Promise.resolve().then(() => (init_queue(), queue_exports)).then((q) => q.kvSet("setting:tidalRefreshToken", fields.refresh_token));
     } catch {
@@ -21717,6 +21832,8 @@ function tidalSessionStore(fields) {
   }
   if (fields.access_token) {
     process.env.TIDAL_ACCESS_TOKEN = fields.access_token;
+    primeSharedSettingCache("tidalAccessToken", fields.access_token);
+    if (fields.expires_at) primeSharedSettingCache("tidalAccessTokenExpiresAt", fields.expires_at);
     try {
       admin.add("tidal", fields.access_token, "auto-refresh");
     } catch {
@@ -21740,8 +21857,11 @@ function jwtExpiryMs(token) {
     return 0;
   }
 }
-async function validSharedTidalAccessToken(marginMs = 2 * 60 * 1e3) {
-  const [token, storedExpiry] = await Promise.all([getSettingShared("tidalAccessToken"), getSettingShared("tidalAccessTokenExpiresAt")]);
+async function validSharedTidalAccessToken(marginMs = 2 * 60 * 1e3, fresh = false) {
+  const [token, storedExpiry] = await Promise.all([
+    getSettingShared("tidalAccessToken", { fresh }),
+    getSettingShared("tidalAccessTokenExpiresAt", { fresh })
+  ]);
   if (!token) return null;
   const expiry = Number(storedExpiry ?? 0) || jwtExpiryMs(token);
   return expiry > Date.now() + marginMs ? token : null;
@@ -21765,22 +21885,22 @@ async function releaseTidalRefreshLock() {
 }
 async function refreshTidalToken() {
   tidalRefreshing ??= (async () => {
-    const alreadyFresh = await validSharedTidalAccessToken();
+    const alreadyFresh = await validSharedTidalAccessToken(2 * 60 * 1e3, true);
     if (alreadyFresh) return alreadyFresh;
     const locked = await acquireTidalRefreshLock();
     if (!locked) {
       for (let i2 = 0; i2 < 10; i2++) {
         await new Promise((resolve) => setTimeout(resolve, 500));
-        const token = await validSharedTidalAccessToken();
+        const token = await validSharedTidalAccessToken(2 * 60 * 1e3, true);
         if (token) return token;
       }
       return null;
     }
     try {
-      const freshAfterLock = await validSharedTidalAccessToken();
+      const freshAfterLock = await validSharedTidalAccessToken(2 * 60 * 1e3, true);
       if (freshAfterLock) return freshAfterLock;
       const session = tidalSessionLoad();
-      const refreshToken = await getSettingShared("tidalRefreshToken") || session?.refresh_token || process.env.TIDAL_REFRESH_TOKEN;
+      const refreshToken = await getSettingShared("tidalRefreshToken", { fresh: true }) || session?.refresh_token || process.env.TIDAL_REFRESH_TOKEN;
       if (!refreshToken) return null;
       const res = await axios_default.post(
         "https://auth.tidal.com/v1/oauth2/token",
@@ -29050,15 +29170,15 @@ async function hydrateSessionsFromRedis(force = false) {
   try {
     const { kvGet: kvGet2 } = await Promise.resolve().then(() => (init_queue(), queue_exports));
     const dir = path4.join(process.cwd(), "data");
-    const writeIfAbsent = async (name, key) => {
+    const writeIfChanged = async (name, key) => {
       const p = path4.join(dir, name);
-      if (fs5.existsSync(p)) return;
       const v = await kvGet2(key);
       if (!v) return;
+      if (fs5.existsSync(p) && fs5.readFileSync(p, "utf-8") === v) return;
       fs5.mkdirSync(dir, { recursive: true });
       fs5.writeFileSync(p, v, { mode: 384 });
     };
-    await writeIfAbsent("spotify-redis.json", "session:spotify");
+    await writeIfChanged("spotify-redis.json", "session:spotify");
     const amazonPath = path4.join(dir, "amazon-session.json");
     const amazonShared = await kvGet2("session:amazon");
     if (amazonShared) {
@@ -29071,7 +29191,7 @@ async function hydrateSessionsFromRedis(force = false) {
         }
       };
       const existing = fs5.existsSync(amazonPath) ? fs5.readFileSync(amazonPath, "utf-8") : null;
-      if (!existing || !mobileMaterial(existing) && mobileMaterial(amazonShared)) {
+      if (!existing || existing !== amazonShared && (mobileMaterial(amazonShared) || !mobileMaterial(existing))) {
         fs5.mkdirSync(dir, { recursive: true });
         fs5.writeFileSync(amazonPath, amazonShared, { mode: 384 });
       }
@@ -31469,7 +31589,7 @@ function mirrorProgressRemote(id, p, stageChanged) {
   const now = Date.now();
   const last = remoteProgressAt.get(id) ?? 0;
   const terminal = p.stage === "done" || p.stage === "error";
-  if (!stageChanged && !terminal && now - last < 500) return;
+  if (!stageChanged && !terminal && now - last < 1e3) return;
   remoteProgressAt.set(id, now);
   jobSet(id, {
     stage: p.stage,
@@ -33344,6 +33464,52 @@ import crypto13 from "crypto";
 import os4 from "os";
 import fs11 from "fs";
 import { pipeline as pipeline3 } from "stream";
+function signalWake() {
+  wakePending = true;
+  for (const finish of [...wakeWaiters]) finish();
+}
+function waitForWake(ms) {
+  if (wakePending) {
+    wakePending = false;
+    return Promise.resolve();
+  }
+  return new Promise((resolve) => {
+    let done = false;
+    const finish = () => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      wakeWaiters.delete(finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, ms);
+    timer.unref?.();
+    wakeWaiters.add(finish);
+  });
+}
+async function syncSharedConfig(force = false) {
+  let version;
+  try {
+    version = await workerConfigVersion();
+  } catch {
+    version = void 0;
+  }
+  if (version === void 0 && !force) return;
+  const marker = version ?? "<absent>";
+  if (!force && version !== void 0 && marker === lastConfigVersion) return;
+  if (configSyncInFlight) return configSyncInFlight;
+  configSyncInFlight = (async () => {
+    await Promise.allSettled([
+      hydrateSessionsFromRedis(true),
+      hydrateTokenPoolFromRedis(),
+      hydrateSettingsFromRedis()
+    ]);
+    if (version !== void 0) lastConfigVersion = marker;
+  })().finally(() => {
+    configSyncInFlight = null;
+  });
+  return configSyncInFlight;
+}
 async function finishJob(id, ok, patch, token, tries = 6) {
   let lastErr;
   for (let i2 = 0; i2 < tries; i2++) {
@@ -33705,6 +33871,8 @@ async function processZip(id, spec, isCancelled) {
 }
 async function processClaim(claim) {
   const { id, payload, kind, attempt, token } = claim;
+  await syncSharedConfig(false).catch(() => {
+  });
   metrics.claimed++;
   metrics.lastJobAt = Date.now();
   const short = id.slice(0, 8);
@@ -33764,6 +33932,8 @@ async function processClaim(claim) {
       console.log(`[worker] ${short} cancelled`);
     } else if (errorKind === "capacity") {
       const delay = Math.max(1e3, Number(e2?.retryAfterMs ?? 5e3) || 5e3);
+      const retryWake = setTimeout(signalWake, Math.min(delay + 250, 6e4));
+      retryWake.unref?.();
       const deferred = await deferJobForCapacity(id, msg, delay, token).catch(() => "lost");
       if (deferred === "deferred") {
         metrics.capacityDeferred++;
@@ -33778,6 +33948,8 @@ async function processClaim(claim) {
     } else if (attempt < MAX_ATTEMPTS && retriableFailure(e2)) {
       metrics.retried++;
       const backoff = Math.min(3e4, 2e3 * 2 ** Math.max(0, attempt - 1));
+      const retryWake = setTimeout(signalWake, Math.min(backoff + 250, 6e4));
+      retryWake.unref?.();
       await retryJob(id, msg, backoff, token).catch(async () => {
         await finishJob(id, false, { error: msg, errorKind }, token);
       });
@@ -33812,6 +33984,14 @@ async function workerRegistryHeartbeat() {
   })).catch(() => {
   });
 }
+function bearerAuthorized(header, expected) {
+  const got = /^Bearer\s+(.+)$/i.exec(header ?? "")?.[1]?.trim() ?? "";
+  if (!expected || !got) return false;
+  return crypto13.timingSafeEqual(
+    crypto13.createHash("sha256").update(got).digest(),
+    crypto13.createHash("sha256").update(expected).digest()
+  );
+}
 async function main() {
   if (!queueEnabled()) {
     console.error("UPSTASH_REDIS_URL/UPSTASH_REDIS_TOKEN (or a standby/indexed Upstash pool) not set \u2014 worker cannot start");
@@ -33822,20 +34002,17 @@ async function main() {
     process.exit(1);
   }
   server.listen(PORT, () => console.log(`[worker] health on :${PORT}`));
-  await hydrateSessionsFromRedis().catch(() => {
+  await syncSharedConfig(true).catch(() => {
   });
-  await hydrateTokenPoolFromRedis().catch(() => false);
-  await hydrateSettingsFromRedis().catch(() => false);
   setInterval(() => {
-    hydrateSessionsFromRedis().catch(() => {
+    void syncSharedConfig(false).catch(() => {
     });
-    hydrateTokenPoolFromRedis().catch(() => false);
-    hydrateSettingsFromRedis().catch(() => false);
-  }, 3e4).unref();
+  }, CONFIG_SYNC_INTERVAL_MS).unref();
   await workerRegistryHeartbeat();
-  setInterval(workerRegistryHeartbeat, 15e3).unref();
+  setInterval(workerRegistryHeartbeat, REGISTRY_HEARTBEAT_MS).unref();
   console.log(`[worker] up \u2014 id=${WORKER_ID} caps=${CAPS.join("+")} queues=${QUEUES.join("+")} concurrency=${CONCURRENCY} cache=${cacheEnabled() ? "r2" : "inline-dev"}`);
   let idle = 0;
+  let errorStreak = 0;
   while (!stopping) {
     try {
       if (active >= CONCURRENCY) {
@@ -33843,18 +34020,20 @@ async function main() {
         continue;
       }
       const claim = await dequeueJob(QUEUES, WORKER_ID, LEASE_MS);
+      errorStreak = 0;
       if (!claim) {
         idle++;
-        await sleep2(Math.min(POLL_MS * Math.ceil(idle / 4), 2e3));
+        await waitForWake(Math.min(POLL_MS * Math.ceil(idle / 4), IDLE_POLL_MAX_MS));
         continue;
       }
       idle = 0;
       active++;
       void processClaim(claim).finally(() => active--);
     } catch (e2) {
+      errorStreak++;
       metrics.lastError = publicErrorMessage(String(e2?.message ?? e2)) ?? "";
       console.log(`[worker] poll error: ${metrics.lastError}${e2?.cause?.code ? ` cause=${e2.cause.code}` : ""}`);
-      await sleep2(5e3);
+      await waitForWake(Math.min(5e3 * errorStreak, 6e4));
     }
   }
   const drainDeadline = Date.now() + 3e4;
@@ -33863,12 +34042,13 @@ async function main() {
   console.log(`[worker] stopped \u2014 active=${active}`);
   process.exit(active ? 1 : 0);
 }
-var CAPS, QUEUES, POLL_MS, CONCURRENCY, MAX_ATTEMPTS, INLINE_RESULT_MAX, WORKER_ID, sleep2, stopping, active, metrics, liveSessions, LIVE_SESSION_TTL_MS, LIVE_IDLE_CLEANUP_MS, LIVE_STREAM_IDLE_TIMEOUT_MS, LIVE_STREAM_MAX_DURATION_MS, LIVE_MAX_STREAMS, LIVE_MIME, PORT, server;
+var CAPS, QUEUES, POLL_MS, IDLE_POLL_MAX_MS, CONFIG_SYNC_INTERVAL_MS, REGISTRY_HEARTBEAT_MS, CONCURRENCY, MAX_ATTEMPTS, INLINE_RESULT_MAX, WORKER_ID, sleep2, stopping, active, wakePending, wakeWaiters, lastConfigVersion, configSyncInFlight, metrics, liveSessions, LIVE_SESSION_TTL_MS, LIVE_IDLE_CLEANUP_MS, LIVE_STREAM_IDLE_TIMEOUT_MS, LIVE_STREAM_MAX_DURATION_MS, LIVE_MAX_STREAMS, LIVE_MIME, PORT, server;
 var init_index = __esm({
   async "worker/index.ts"() {
     "use strict";
     init_axios2();
     init_queue();
+    init_fleet_config();
     init_download_cache();
     await init_server_download();
     await init_album_zip_produce();
@@ -33883,6 +34063,9 @@ var init_index = __esm({
     CAPS = (process.env.WORKER_CAPS ?? "generic").split(",").map((s2) => s2.trim()).filter(Boolean);
     QUEUES = [...CAPS.includes("apple") ? [QUEUE_APPLE] : [], ...CAPS.includes("generic") ? [QUEUE_GENERIC] : []];
     POLL_MS = Number(process.env.WORKER_POLL_MS ?? 500);
+    IDLE_POLL_MAX_MS = Math.max(2e3, Number(process.env.WORKER_IDLE_POLL_MAX_MS ?? 6e4) || 6e4);
+    CONFIG_SYNC_INTERVAL_MS = Math.max(6e4, Number(process.env.WORKER_CONFIG_SYNC_INTERVAL_MS ?? 5 * 6e4) || 5 * 6e4);
+    REGISTRY_HEARTBEAT_MS = Math.max(15e3, Number(process.env.WORKER_REGISTRY_HEARTBEAT_MS ?? 45e3) || 45e3);
     CONCURRENCY = Math.max(1, Number(process.env.WORKER_CONCURRENCY ?? 3) || 3);
     MAX_ATTEMPTS = Math.max(1, Number(process.env.JOB_MAX_ATTEMPTS ?? 3));
     INLINE_RESULT_MAX = 8 * 1024 * 1024;
@@ -33890,6 +34073,10 @@ var init_index = __esm({
     sleep2 = (ms) => new Promise((r2) => setTimeout(r2, ms));
     stopping = false;
     active = 0;
+    wakePending = false;
+    wakeWaiters = /* @__PURE__ */ new Set();
+    lastConfigVersion = "";
+    configSyncInFlight = null;
     metrics = {
       claimed: 0,
       completed: 0,
@@ -33925,13 +34112,28 @@ var init_index = __esm({
           await handleLiveRequest(req, res, url2);
           return;
         }
+        if (url2.pathname === "/wake") {
+          const expected = effectiveWorkerSecret() ?? "";
+          if (req.method !== "POST") {
+            res.writeHead(405, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+            res.end(JSON.stringify({ ok: false, error: "POST required" }));
+            return;
+          }
+          if (!expected || !bearerAuthorized(req.headers.authorization, expected)) {
+            res.writeHead(expected ? 401 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+            res.end(JSON.stringify({ ok: false, error: expected ? "unauthorized" : "worker wake secret is not configured" }));
+            return;
+          }
+          signalWake();
+          void syncSharedConfig(false).catch(() => {
+          });
+          res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+          res.end(JSON.stringify({ ok: true }));
+          return;
+        }
         if (url2.pathname === "/metrics") {
           const expected = (process.env.METRICS_TOKEN ?? "").trim();
-          const got = /^Bearer\s+(.+)$/i.exec(req.headers.authorization ?? "")?.[1]?.trim() ?? "";
-          const authorized = expected && got && crypto13.timingSafeEqual(
-            crypto13.createHash("sha256").update(got).digest(),
-            crypto13.createHash("sha256").update(expected).digest()
-          );
+          const authorized = bearerAuthorized(req.headers.authorization, expected);
           if (!expected || !authorized) {
             res.writeHead(expected ? 401 : 503, { "Content-Type": "application/json", "Cache-Control": "no-store" });
             res.end(JSON.stringify({ ok: false, error: expected ? "unauthorized" : "metrics token is not configured" }));
@@ -33960,6 +34162,7 @@ var init_index = __esm({
       process.on(sig, () => {
         if (!stopping) console.log(`[worker] ${sig} received \u2014 draining`);
         stopping = true;
+        signalWake();
       });
     }
     main().catch((e2) => {
