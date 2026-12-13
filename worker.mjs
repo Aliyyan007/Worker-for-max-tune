@@ -29589,6 +29589,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
       const endpoint = { url: u2, regions: [], maxConcurrency: staticMaxConcurrency, source: "static" };
       try {
         const probe2 = await fetchWrapperJson(endpoint, "/status", 2e4);
+        if (probe2.status >= 400) return null;
         const regions = (probe2.json?.data?.regions ?? []).map((x) => String(x).toLowerCase());
         return { ...endpoint, regions };
       } catch {
@@ -33845,9 +33846,19 @@ async function appleLaneInflightCap() {
   const registeredUrls = new Set(registered.map((w) => w.url));
   for (const wrapper of registered) capacity += Math.max(1, Math.min(8, Number(wrapper.maxConcurrency ?? 1) || 1));
   const staticMax = Math.max(1, Math.min(8, Number(process.env.APPLE_WRAPPER_MAX_CONCURRENCY ?? 1) || 1));
-  for (const url2 of configuredAppleWrapperUrls(getSetting("appleWrapperUrl"))) {
-    if (!registeredUrls.has(url2)) capacity += staticMax;
-  }
+  const staticUrls = configuredAppleWrapperUrls(getSetting("appleWrapperUrl")).filter((url2) => !registeredUrls.has(url2));
+  const reachableStatic = await Promise.all(
+    staticUrls.map(async (url2) => {
+      try {
+        const probeTimeout = Math.max(750, Number(process.env.APPLE_CAPACITY_PROBE_TIMEOUT_MS ?? 2500) || 2500);
+        const probe = await fetchWrapperJson({ url: url2 }, "/status", probeTimeout);
+        return probe.status > 0 && probe.status < 400 ? url2 : null;
+      } catch {
+        return null;
+      }
+    })
+  );
+  for (const url2 of reachableStatic) if (url2) capacity += staticMax;
   let normalized = Math.max(1, Math.min(32, capacity || 1));
   const appleWorkers = await registeredWorkerCapacity("apple").catch(() => 0);
   if (appleWorkers > 0) normalized = Math.max(1, Math.min(normalized, appleWorkers));
@@ -33859,6 +33870,7 @@ var init_apple_capacity = __esm({
   "lib/apple-capacity.ts"() {
     "use strict";
     init_apple_wrapper_registry();
+    init_apple_wrapper_client();
     init_token_pool();
     init_queue();
     cached = null;
