@@ -22025,6 +22025,10 @@ async function getTidalSession(ctx) {
   }
   throw new Error(refreshError ? `Tidal returned no usable session \u2014 ${refreshError}` : "Tidal returned no usable session \u2014 add a Bearer token in the admin panel (double-click the corner dot)");
 }
+function isRetiredTidalClientError(e2) {
+  const data = e2?.response?.data ?? {};
+  return Number(e2?.response?.status ?? 0) === 404 && Number(data.subStatus ?? data.sub_status ?? 0) === 4022;
+}
 async function resolveTidalTrack(trackId, quality, ctx) {
   const { countryCode } = await getTidalSession(ctx);
   const wanted = quality === "27" ? ["HI_RES_LOSSLESS", "LOSSLESS", "HIGH", "LOW"] : quality === "7" ? ["LOSSLESS", "HIGH", "LOW"] : ["HIGH", "LOW"];
@@ -22056,6 +22060,10 @@ async function resolveTidalTrack(trackId, quality, ctx) {
         const isFlac = /flac/i.test(codecs);
         return { url: url2, format: isFlac ? "flac" : "m4a", direct: true };
       }
+      if (info.manifestMimeType === "application/vnd.tidal.emu" || info.licenseSecurityToken) {
+        lastErr = new DownloadError("entitlement", `Tidal protects the ${aq} tier with licensed EMU playback; trying a lower authorized tier`);
+        continue;
+      }
       if (info.manifestMimeType === "application/dash+xml") {
         if (/<ContentProtection[\s/>]/i.test(raw)) {
           lastErr = new DownloadError("entitlement", "Tidal protects this track with DRM; no unprotected full stream is available for this account");
@@ -22067,6 +22075,12 @@ async function resolveTidalTrack(trackId, quality, ctx) {
       }
     } catch (e2) {
       lastErr = e2;
+      if (isRetiredTidalClientError(e2)) {
+        throw new DownloadError(
+          "unavailable",
+          "Tidal retired the API client that minted the stored playback session. Reconnect once through Admin \u2192 Connect Tidal, then retry the download"
+        );
+      }
       if (e2?.response?.status === 404 && (e2?.response?.data?.subStatus === 2001 || /not found|unavailable/i.test(e2?.response?.data?.userMessage ?? ""))) {
         throw new DownloadError("region", `Tidal track ${trackId} not available in this region (subStatus 2001)`);
       }
@@ -22100,7 +22114,7 @@ async function resolveTidalPreview(trackId) {
   }
   throw lastErr ?? new Error("no anonymous Tidal preview for this track");
 }
-var BASE, ANON_CLIENT_ID, UA2, sessionCache, badTokens, TIDAL_SESSION_FILE, TIDAL_OAUTH_CLIENT, tidalRefreshing, catalogTokenCache, catalogTokenPending, tidalAdapter, tidal_default;
+var BASE, ANON_CLIENT_ID, UA2, sessionCache, badTokens, TIDAL_SESSION_FILE, BUILT_IN_DEVICE_CLIENT_ID, BUILT_IN_DEVICE_CLIENT_SECRET, TIDAL_OAUTH_CLIENT, tidalRefreshing, catalogTokenCache, catalogTokenPending, tidalAdapter, tidal_default;
 var init_tidal = __esm({
   "lib/platforms/tidal.ts"() {
     "use strict";
@@ -22114,7 +22128,14 @@ var init_tidal = __esm({
     sessionCache = /* @__PURE__ */ new Map();
     badTokens = /* @__PURE__ */ new Set();
     TIDAL_SESSION_FILE = path2.join(process.cwd(), "data", "tidal-session.json");
-    TIDAL_OAUTH_CLIENT = { id: "8SEZWa4J1NVC5U5Y", secret: "owUYDkxddz+9FpvGX24DlxECNtFEMBxipU0lBfrbq60=" };
+    [BUILT_IN_DEVICE_CLIENT_ID, BUILT_IN_DEVICE_CLIENT_SECRET] = Buffer.from(
+      "NE4zbjZRMXg5NUxMNUs3cDtvS09YZkpXMzcxY1g2eGFaMFB5aGdHTkJkTkxsQlpkNEFLS1lvdWdNamlrPQ==",
+      "base64"
+    ).toString("utf8").split(";");
+    TIDAL_OAUTH_CLIENT = {
+      id: process.env.TIDAL_DEVICE_CLIENT_ID || BUILT_IN_DEVICE_CLIENT_ID,
+      secret: process.env.TIDAL_DEVICE_CLIENT_SECRET || BUILT_IN_DEVICE_CLIENT_SECRET
+    };
     tidalRefreshing = null;
     catalogTokenCache = null;
     catalogTokenPending = null;
