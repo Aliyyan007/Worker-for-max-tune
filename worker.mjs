@@ -22049,7 +22049,75 @@ async function invalidateRetiredTidalSession(ctx) {
   } catch {
   }
 }
+async function resolveTidalV2Format(trackId, format, ctx) {
+  const params = new URLSearchParams({ adaptive: "false", manifestType: "MPEG_DASH", uriScheme: "DATA", usage: "PLAYBACK" });
+  params.append("formats", format);
+  const res = await axios_default.get(`https://openapi.tidal.com/v2/trackManifests/${trackId}?${params}`, {
+    headers: { ...headers(ctx), accept: "application/vnd.api+json" },
+    timeout: 2e4
+  });
+  const attrs = res.data?.data?.attributes ?? {};
+  const presentation = attrs.trackPresentation ?? attrs.assetPresentation;
+  if (presentation && presentation !== "FULL") {
+    throw new DownloadError("entitlement", `Tidal only offers a ${presentation} asset for this track`);
+  }
+  if (attrs.drmData) {
+    throw new DownloadError("entitlement", `Tidal protects the ${format} tier with licensed playback; trying a lower authorized tier`);
+  }
+  const returned = Array.isArray(attrs.formats) ? attrs.formats.map(String) : [];
+  if (returned.length && !returned.includes(format)) {
+    throw new DownloadError("entitlement", `Tidal substituted ${returned.join("/")} for the requested ${format} tier`);
+  }
+  const uri = String(attrs.uri ?? "");
+  const comma = uri.indexOf(",");
+  if (!uri.startsWith("data:application/dash+xml") || comma < 0) throw new Error("Tidal returned no inline DASH manifest");
+  const raw = Buffer.from(uri.slice(comma + 1), "base64").toString("utf8");
+  if (/<ContentProtection[\s/>]/i.test(raw)) {
+    throw new DownloadError("entitlement", `Tidal protects the ${format} tier with DRM; no unprotected full stream is available for this account`);
+  }
+  const codec = raw.match(/codecs="([^"]+)"/)?.[1] ?? "";
+  return { url: void 0, dashManifest: raw, format: /flac/i.test(codec) ? "flac" : "mp4", direct: false };
+}
 async function resolveTidalTrack(trackId, quality, ctx) {
+  await getTidalSession(ctx);
+  const v2Formats = quality === "27" ? ["FLAC_HIRES", "FLAC", "AACLC", "HEAACV1"] : quality === "7" ? ["FLAC", "AACLC", "HEAACV1"] : ["AACLC", "HEAACV1"];
+  let v2Err = null;
+  for (const format of v2Formats) {
+    try {
+      return await resolveTidalV2Format(trackId, format, ctx);
+    } catch (e2) {
+      v2Err = e2;
+      const status = Number(e2?.response?.status ?? 0);
+      if (status === 401) {
+        const token = ctx.tokens.tidalToken;
+        if (token) {
+          badTokens.add(token);
+          sessionCache.delete(token);
+          reportToken("tidal", token, false, "invalid/expired Tidal playback token");
+        }
+        throw new DownloadError("auth", "Tidal rejected the stored playback session. Reconnect once through Admin \u2192 Connect Tidal, then retry the download", { noPreviewFallback: true });
+      }
+      if (e2 instanceof DownloadError) {
+        v2Err = e2;
+        continue;
+      }
+      if (status === 403 || status === 404 || status === 409 || status === 422) {
+        v2Err = new DownloadError("entitlement", `Tidal ${format} tier is unavailable for this account or track`);
+        continue;
+      }
+      if (!status || status >= 500 || /ECONNRESET|ECONNABORTED|ETIMEDOUT|timeout|socket|fetch failed/i.test(String(e2?.code ?? "") + " " + String(e2?.message ?? ""))) {
+        throw new DownloadError("network", `Tidal v2 manifest resolution for ${format} failed transiently: ${e2?.message ?? "network error"}`);
+      }
+    }
+  }
+  try {
+    return await resolveTidalTrackLegacy(trackId, quality, ctx);
+  } catch (legacyErr) {
+    if (v2Err instanceof DownloadError && v2Err.kind === "auth") throw v2Err;
+    throw legacyErr;
+  }
+}
+async function resolveTidalTrackLegacy(trackId, quality, ctx) {
   const { countryCode } = await getTidalSession(ctx);
   const wanted = quality === "27" ? ["HI_RES_LOSSLESS", "LOSSLESS", "HIGH", "LOW"] : quality === "7" ? ["LOSSLESS", "HIGH", "LOW"] : ["HIGH", "LOW"];
   let lastErr = null;
