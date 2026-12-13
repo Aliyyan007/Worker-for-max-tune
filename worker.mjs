@@ -22029,6 +22029,25 @@ function isRetiredTidalClientError(e2) {
   const data = e2?.response?.data ?? {};
   return Number(e2?.response?.status ?? 0) === 404 && Number(data.subStatus ?? data.sub_status ?? 0) === 4022;
 }
+async function invalidateRetiredTidalSession(ctx) {
+  const token = ctx.tokens.tidalToken;
+  if (!token) return;
+  badTokens.add(token);
+  sessionCache.delete(token);
+  reportToken("tidal", token, false, "invalid playback session: minted by a retired Tidal API client");
+  try {
+    admin.toggle("tidal", token, true);
+  } catch {
+  }
+  try {
+    const q = await Promise.resolve().then(() => (init_queue(), queue_exports));
+    if (await q.kvGet("setting:tidalAccessToken") === token) {
+      await q.kvDel("setting:tidalAccessToken");
+      await q.kvDel("setting:tidalAccessTokenExpiresAt");
+    }
+  } catch {
+  }
+}
 async function resolveTidalTrack(trackId, quality, ctx) {
   const { countryCode } = await getTidalSession(ctx);
   const wanted = quality === "27" ? ["HI_RES_LOSSLESS", "LOSSLESS", "HIGH", "LOW"] : quality === "7" ? ["LOSSLESS", "HIGH", "LOW"] : ["HIGH", "LOW"];
@@ -22076,8 +22095,9 @@ async function resolveTidalTrack(trackId, quality, ctx) {
     } catch (e2) {
       lastErr = e2;
       if (isRetiredTidalClientError(e2)) {
+        await invalidateRetiredTidalSession(ctx);
         throw new DownloadError(
-          "unavailable",
+          "auth",
           "Tidal retired the API client that minted the stored playback session. Reconnect once through Admin \u2192 Connect Tidal, then retry the download"
         );
       }
