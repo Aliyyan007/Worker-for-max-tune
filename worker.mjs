@@ -19432,11 +19432,15 @@ async function recoverDelayedJobs(limit = 50) {
   if (!queueEnabled()) return 0;
   return Number(await evalScript(RECOVER_DELAYED_LUA, [DELAYED], [Date.now(), limit]).catch(() => 0) ?? 0);
 }
-async function dequeueJob(queues, workerId, leaseMs = LEASE_MS) {
+async function dequeueJob(queues, workerId, leaseMs = LEASE_MS, capOverrides = {}) {
   if (!queueEnabled() || !queues.length) return null;
   const maxAttempts = Math.max(1, Number(process.env.JOB_MAX_ATTEMPTS ?? 5) || 5);
   for (let spins = 0; spins < 20; spins++) {
-    const res = await evalScript(CLAIM_LUA, [...queues, INFLIGHT, DELAYED], [workerId, Date.now(), leaseMs, ...queues.map((q) => inflightCapFor(q)), maxAttempts]);
+    const caps = queues.map((q) => {
+      const override = Number(capOverrides[q] ?? 0);
+      return Number.isFinite(override) && override > 0 ? Math.max(1, Math.floor(override)) : inflightCapFor(q);
+    });
+    const res = await evalScript(CLAIM_LUA, [...queues, INFLIGHT, DELAYED], [workerId, Date.now(), leaseMs, ...caps, maxAttempts]);
     if (!res) break;
     const [id, status, token] = res;
     if (status !== "claimed") continue;
@@ -19542,8 +19546,8 @@ async function deferJobForCapacity(id, error, delayMs, token, maxDefers = Math.m
 async function queuePosition(id, queue) {
   if (!queueEnabled() || !queue) return void 0;
   const cacheKey = `${queue}:${id}`;
-  const cached = queuePositionCache.get(cacheKey);
-  if (cached && Date.now() - cached.at < QUEUE_POSITION_CACHE_MS) return cached.value;
+  const cached2 = queuePositionCache.get(cacheKey);
+  if (cached2 && Date.now() - cached2.at < QUEUE_POSITION_CACHE_MS) return cached2.value;
   const n2 = await evalScript(QUEUE_POSITION_LUA, [queue], [id]).catch(() => null);
   const value = n2 == null ? void 0 : Number(n2);
   queuePositionCache.set(cacheKey, { at: Date.now(), value });
@@ -19568,14 +19572,18 @@ async function queueDepths() {
     capacity: totalInflightCapacity()
   };
 }
-async function queueCapacitySnapshot() {
-  if (capacityCache && Date.now() - capacityCache.at < QUEUE_CAPACITY_CACHE_MS) return capacityCache.value;
+async function queueCapacitySnapshot(opts = {}) {
+  const cacheKey = `${opts.genericCap ?? ""}:${opts.appleCap ?? ""}`;
+  if (capacityCache && capacityCacheKey === cacheKey && Date.now() - capacityCache.at < QUEUE_CAPACITY_CACHE_MS) return capacityCache.value;
   const d2 = await queueDepths();
   const active2 = Number(d2.inflight ?? 0);
   const waiting = Number(d2.generic ?? 0) + Number(d2.apple ?? 0);
-  const cap = totalInflightCapacity();
+  const genericCap = Number.isFinite(opts.genericCap ?? NaN) && Number(opts.genericCap) > 0 ? Math.floor(Number(opts.genericCap)) : inflightCapFor(QUEUE_GENERIC);
+  const appleCap = Number.isFinite(opts.appleCap ?? NaN) && Number(opts.appleCap) > 0 ? Math.floor(Number(opts.appleCap)) : inflightCapFor(QUEUE_APPLE);
+  const cap = genericCap + appleCap;
   const value = { active: active2, waiting, capacity: cap, highPressure: active2 >= cap };
   capacityCache = { at: Date.now(), value };
+  capacityCacheKey = cacheKey;
   return value;
 }
 async function jobCounters() {
@@ -19659,7 +19667,7 @@ async function cacheTotal() {
   if (!queueEnabled()) return 0;
   return Number(await cmd("GET", CACHE_TOTAL) ?? 0);
 }
-var UPSTASH_ENDPOINTS, activeEndpointIndex, endpointCooldownUntil, UPSTASH_FAILOVER_COOLDOWN_MS, UPSTASH_RATE_LIMIT_COOLDOWN_MS, QUEUE_GENERIC, QUEUE_APPLE, INFLIGHT, DELAYED, LEASE_MS, GLOBAL_MAX_INFLIGHT, ENC_KEY, SENSITIVE_FIELDS, ENQUEUE_LUA, CLAIM_LUA, RECOVER_LUA, RECOVER_DELAYED_LUA, TOUCH_LUA, TERMINAL_LUA, CANCEL_LUA, RETRY_LUA, CAPACITY_DEFER_LUA, QUEUE_POSITION_LUA, queuePositionCache, QUEUE_POSITION_CACHE_MS, capacityCache, QUEUE_CAPACITY_CACHE_MS, WORKER_CONFIG_VERSION_KEY, WORKER_CONFIG_SHARED_KEY, KV_SET_SHARED_LUA, KV_DEL_SHARED_LUA, CACHE_INDEX, CACHE_TOTAL, CACHE_META;
+var UPSTASH_ENDPOINTS, activeEndpointIndex, endpointCooldownUntil, UPSTASH_FAILOVER_COOLDOWN_MS, UPSTASH_RATE_LIMIT_COOLDOWN_MS, QUEUE_GENERIC, QUEUE_APPLE, INFLIGHT, DELAYED, LEASE_MS, GLOBAL_MAX_INFLIGHT, ENC_KEY, SENSITIVE_FIELDS, ENQUEUE_LUA, CLAIM_LUA, RECOVER_LUA, RECOVER_DELAYED_LUA, TOUCH_LUA, TERMINAL_LUA, CANCEL_LUA, RETRY_LUA, CAPACITY_DEFER_LUA, QUEUE_POSITION_LUA, queuePositionCache, QUEUE_POSITION_CACHE_MS, capacityCache, capacityCacheKey, QUEUE_CAPACITY_CACHE_MS, WORKER_CONFIG_VERSION_KEY, WORKER_CONFIG_SHARED_KEY, KV_SET_SHARED_LUA, KV_DEL_SHARED_LUA, CACHE_INDEX, CACHE_TOTAL, CACHE_META;
 var init_queue = __esm({
   "lib/queue.ts"() {
     "use strict";
@@ -20042,6 +20050,7 @@ return len - idx
     queuePositionCache = /* @__PURE__ */ new Map();
     QUEUE_POSITION_CACHE_MS = Math.max(500, Number(process.env.QUEUE_POSITION_CACHE_MS ?? 3e3) || 3e3);
     capacityCache = null;
+    capacityCacheKey = "";
     QUEUE_CAPACITY_CACHE_MS = Math.max(750, Number(process.env.QUEUE_CAPACITY_CACHE_MS ?? 5e3) || 5e3);
     WORKER_CONFIG_VERSION_KEY = "worker:configVersion";
     WORKER_CONFIG_SHARED_KEY = /^(?:pool:tokenPool|session:.+|setting:.+)$/;
@@ -20443,9 +20452,9 @@ function primeSharedSettingCache(key, value) {
   sharedSettingCache.set(key, { at: Date.now(), value });
 }
 async function getSettingShared(key, opts = {}) {
-  const cached = sharedSettingCache.get(key);
-  if (!opts.fresh && cached && Date.now() - cached.at < SHARED_SETTING_CACHE_MS) {
-    return cached.value !== null ? cached.value : getSetting(key);
+  const cached2 = sharedSettingCache.get(key);
+  if (!opts.fresh && cached2 && Date.now() - cached2.at < SHARED_SETTING_CACHE_MS) {
+    return cached2.value !== null ? cached2.value : getSetting(key);
   }
   try {
     const { kvGet: kvGet2 } = await Promise.resolve().then(() => (init_queue(), queue_exports));
@@ -21228,9 +21237,9 @@ async function createSession(arl) {
   return session;
 }
 function getSession(arl) {
-  const cached = sessions.get(arl);
-  if (cached) {
-    return cached.then((s2) => {
+  const cached2 = sessions.get(arl);
+  if (cached2) {
+    return cached2.then((s2) => {
       if (s2.expiresAt > Date.now()) return s2;
       sessions.delete(arl);
       return getSession(arl);
@@ -21988,8 +21997,8 @@ async function getTidalSession(ctx) {
   let expired = false;
   for (const token of candidates) {
     if (badTokens.has(token)) continue;
-    const cached = sessionCache.get(token);
-    if (cached && Date.now() - cached.at < 60 * 60 * 1e3) return cached;
+    const cached2 = sessionCache.get(token);
+    if (cached2 && Date.now() - cached2.at < 60 * 60 * 1e3) return cached2;
     try {
       const res = await axios_default.get(`${BASE}/sessions`, { headers: { authorization: `Bearer ${token}`, "User-Agent": UA2 }, timeout: 15e3 });
       const session = { countryCode: res.data.countryCode ?? "US", userId: res.data.userId, at: Date.now() };
@@ -27600,6 +27609,108 @@ var init_audio_decode_validation = __esm({
   }
 });
 
+// lib/audio-quality.ts
+import { spawn as spawn2 } from "child_process";
+function codecIsLossless(codec) {
+  const c2 = String(codec ?? "").toLowerCase();
+  if (!c2) return null;
+  if (LOSSLESS_CODEC.test(c2)) return true;
+  if (LOSSY_CODEC.test(c2)) return false;
+  return null;
+}
+function parseChannels(layout) {
+  const s2 = String(layout ?? "").trim().toLowerCase();
+  if (!s2) return 0;
+  if (s2 === "mono") return 1;
+  if (s2 === "stereo") return 2;
+  const direct = s2.match(/^(\d+)\s*channels?$/);
+  if (direct) return Number(direct[1]) || 0;
+  const surround = s2.match(/^(\d+)\.\d/);
+  if (surround) return Number(surround[1]) + 1;
+  return 0;
+}
+function parseBitDepth(line) {
+  const explicit = line.match(/\((\d{2})\s*bit\)/i);
+  if (explicit) return Number(explicit[1]) || 0;
+  if (/\bs16p?\b/i.test(line)) return 16;
+  if (/\bu8p?\b/i.test(line)) return 8;
+  return 0;
+}
+function probeAudioStreamInfo(file, ffmpegPath2, opts = {}) {
+  return new Promise((resolve) => {
+    const args = ["-hide_banner"];
+    if (opts.decryptKey) args.push("-decryption_key", opts.decryptKey);
+    args.push("-i", file);
+    let p;
+    try {
+      p = spawn2(ffmpegPath2, args, { windowsHide: true, stdio: ["ignore", "ignore", "pipe"] });
+    } catch {
+      resolve(null);
+      return;
+    }
+    let err = "";
+    let settled = false;
+    const finish = (value) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(kill);
+      resolve(value);
+    };
+    const kill = setTimeout(() => {
+      try {
+        p.kill("SIGKILL");
+      } catch {
+      }
+      finish(null);
+    }, Math.max(2e3, opts.timeoutMs ?? 1e4));
+    kill.unref?.();
+    p.stderr.on("data", (d2) => {
+      err = (err + d2.toString()).slice(-12e3);
+    });
+    p.on("error", () => finish(null));
+    p.on("close", () => {
+      const durationMatch = err.match(/Duration:\s*(\d+):(\d+):([\d.]+)/);
+      const streamLine = err.split(/\r?\n/).map((line) => line.trim()).find((line) => /Audio:/.test(line));
+      if (!streamLine) {
+        finish(null);
+        return;
+      }
+      const codec = (streamLine.match(/Audio:\s*([a-zA-Z0-9_]+)/)?.[1] ?? "").toLowerCase();
+      const sampleRate = Number(streamLine.match(/,\s*(\d{4,6})\s*Hz/i)?.[1] ?? 0) || 0;
+      const layout = streamLine.match(/,\s*\d{4,6}\s*Hz,\s*([^,]+)/i)?.[1] ?? "";
+      const bitrateMatch = streamLine.match(/,\s*(\d+)\s*kb\/s/i);
+      const info = {
+        codec,
+        sampleRate,
+        bitDepth: parseBitDepth(streamLine),
+        channels: parseChannels(layout),
+        bitrateKbps: Number(bitrateMatch?.[1] ?? 0) || 0,
+        duration: durationMatch ? Number(durationMatch[1]) * 3600 + Number(durationMatch[2]) * 60 + Number(durationMatch[3]) : 0,
+        lossless: codecIsLossless(codec)
+      };
+      finish(info.codec || info.sampleRate ? info : null);
+    });
+  });
+}
+function appleQualityLabel(info) {
+  if (!info?.codec) return "unknown";
+  if (info.codec === "alac") {
+    const rate = info.sampleRate ? `${(info.sampleRate / 1e3).toFixed(info.sampleRate % 1e3 ? 1 : 0)}kHz` : "unknown-rate";
+    const depth = info.bitDepth ? `${info.bitDepth}-bit/` : "";
+    return `${info.sampleRate > 48e3 ? "hi-res " : ""}ALAC ${depth}${rate}`.trim();
+  }
+  if (info.codec === "aac") return `AAC ${info.bitrateKbps ? `${info.bitrateKbps}kbps` : "lossy"}`.trim();
+  return info.codec;
+}
+var LOSSLESS_CODEC, LOSSY_CODEC;
+var init_audio_quality = __esm({
+  "lib/audio-quality.ts"() {
+    "use strict";
+    LOSSLESS_CODEC = /^(flac|alac|pcm_|wavpack|tta|ape|mlp|truehd)/i;
+    LOSSY_CODEC = /^(aac|mp3|vorbis|opus|ac3|eac3|wma|amr_|mp2|mp1)/i;
+  }
+});
+
 // lib/apple-wrapper-registry.ts
 var apple_wrapper_registry_exports = {};
 __export(apple_wrapper_registry_exports, {
@@ -29172,7 +29283,7 @@ var init_amazon = __esm({
 });
 
 // lib/platforms/native-tools.ts
-import { spawn as spawn2 } from "child_process";
+import { spawn as spawn3 } from "child_process";
 import { Readable as Readable2 } from "stream";
 import fs5 from "fs";
 import path4 from "path";
@@ -29184,7 +29295,7 @@ function sanitizeToolLog(s2) {
 }
 function runNativeTool(cmd2, args, env = {}, timeoutMs = TIMEOUT_MS) {
   return new Promise((resolve, reject) => {
-    const proc = spawn2(cmd2, args, { env: { ...process.env, ...env }, windowsHide: true });
+    const proc = spawn3(cmd2, args, { env: { ...process.env, ...env }, windowsHide: true });
     let out = "";
     let err = "";
     const kill = setTimeout(() => {
@@ -29210,7 +29321,7 @@ function runNativeTool(cmd2, args, env = {}, timeoutMs = TIMEOUT_MS) {
 }
 function runNativeToolFull(cmd2, args, env = {}, timeoutMs = TIMEOUT_MS, childRef) {
   return new Promise((resolve, reject) => {
-    const proc = spawn2(cmd2, args, { env: { ...process.env, ...env }, windowsHide: true });
+    const proc = spawn3(cmd2, args, { env: { ...process.env, ...env }, windowsHide: true });
     if (childRef) childRef.p = proc;
     let out = "";
     let err = "";
@@ -29430,7 +29541,7 @@ function isM4aMagic(file) {
 }
 function probeAlacSampleRate(file) {
   return new Promise((resolve) => {
-    const p = spawn2(ffmpegBin(), ["-hide_banner", "-i", file], { windowsHide: true });
+    const p = spawn3(ffmpegBin(), ["-hide_banner", "-i", file], { windowsHide: true });
     let err = "";
     p.stderr.on("data", (d2) => err += d2.toString());
     p.on("close", () => resolve(Number(err.match(/Audio:\s*alac[^,\n]*,\s*(\d+)\s*Hz/i)?.[1] ?? 0)));
@@ -29472,7 +29583,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
   const staticWrapperUrls = configuredAppleWrapperUrls(getSetting("appleWrapperUrl"));
   const userWrapperUrls = String(tokens.appleWrapper ?? "").split(",").map((u2) => u2.trim().replace(/\/+$/, "")).filter((u2) => /^https?:\/\//.test(u2));
   const wrapperList = allowUserWrapper && userWrapperUrls.length ? userWrapperUrls : staticWrapperUrls;
-  const staticMaxConcurrency = Math.max(1, Math.min(8, Number(process.env.APPLE_WRAPPER_MAX_CONCURRENCY ?? 3) || 1));
+  const staticMaxConcurrency = Math.max(1, Math.min(8, Number(process.env.APPLE_WRAPPER_MAX_CONCURRENCY ?? 1) || 1));
   const wrappers = (await Promise.all(
     wrapperList.map(async (u2) => {
       const endpoint = { url: u2, regions: [], maxConcurrency: staticMaxConcurrency, source: "static" };
@@ -29761,17 +29872,9 @@ async function downloadAppleNative(adamId, quality, tokens) {
   const AMDL_RETRYABLE = /wsarecv|forcibly closed|ECONNRESET|ECONNABORTED|ETIMEDOUT|i\/o timeout|unexpected EOF|read fragment|stream error|connection reset|failed to get token|decode mdat|Failed to run v4|TLS handshake|broken pipe/i;
   const requestedLadder = quality === "aac" ? ["aac"] : quality === "alac" ? ["alac", "aac"] : ["alac-hi", "alac", "aac"];
   const traits = quality === "aac" ? null : await appleAudioTraits(useId, useStorefront, mediaToken);
-  let qualityLadder = requestedLadder;
-  if (traits) {
-    const hasHiRes = traits.has("hi-res-lossless");
-    const hasLossless = hasHiRes || traits.has("lossless");
-    if (!hasLossless) {
-      qualityLadder = ["aac"];
-      console.warn(`[apple] ${useId}: audioTraits advertise lossy-only; using AAC directly`);
-    } else if (!hasHiRes && qualityLadder.includes("alac-hi")) {
-      qualityLadder = qualityLadder.filter((q) => q !== "alac-hi");
-      console.warn(`[apple] ${useId}: audioTraits advertise standard lossless only; skipping redundant hi-res probe`);
-    }
+  const qualityLadder = requestedLadder;
+  if (traits && !traits.has("hi-res-lossless") && qualityLadder.includes("alac-hi")) {
+    console.warn(`[apple] ${useId}: audioTraits omit hi-res; treating that as untrusted metadata and validating the maximum rendition instead of lowering the ceiling`);
   }
   const runQuality = async (q, signal, hooks = {}) => {
     const outSub = path4.join(workDir, q === "aac" ? "aac" : "alac");
@@ -29812,11 +29915,24 @@ async function downloadAppleNative(adamId, quality, tokens) {
       const { out: o2, err, code } = run;
       const picked = code === 0 ? pickAudioFromOutput(o2, q) : null;
       if (picked && isM4aMagic(picked.file) && picked.size > 1e4) {
+        const media = await probeAudioStreamInfo(picked.file, ffmpegBin(), { timeoutMs: 1e4 });
+        if (media?.codec && q !== "aac" && media.codec !== "alac") {
+          qualityErr = `${q} returned ${appleQualityLabel(media)} instead of ALAC - refusing lossy audio in a lossless tier`;
+          console.warn(`[apple] ${useId}: ${qualityErr}`);
+          try {
+            fs5.unlinkSync(picked.file);
+          } catch {
+          }
+          return { picked: null, error: qualityErr };
+        }
         const scan = process.env.DECODE_VALIDATE === "0" ? { verdict: "inconclusive" } : await scanFileDecode(picked.file, ffmpegBin(), { timeoutMs: Math.min(TIMEOUT_MS, 18e4) });
-        if (scan.verdict !== "corrupt") return { picked, error: "" };
+        if (scan.verdict !== "corrupt") {
+          if (media?.codec) console.log(`[apple] ${useId}: accepted ${q} as ${appleQualityLabel(media)}`);
+          return { picked, error: "", media: media ?? void 0 };
+        }
         qualityErr = `decode validation failed for ${q}: ${scan.detail ?? "bitstream damage"}`;
         console.warn(`[apple] amdl ${q} attempt ${attempt + 1} produced corrupt audio: ${sanitizeToolLog(qualityErr)}`);
-        const alacRate = q === "alac-hi" && attempt === 1 ? await probeAlacSampleRate(picked.file) : 0;
+        const alacRate = q === "alac-hi" && attempt === 1 ? media?.sampleRate ?? await probeAlacSampleRate(picked.file) : 0;
         try {
           fs5.unlinkSync(picked.file);
         } catch {
@@ -29838,27 +29954,57 @@ async function downloadAppleNative(adamId, quality, tokens) {
     return { picked: null, error: qualityErr || `amdl ${q} produced no audio` };
   };
   const aacPrefetchBox = { current: null };
+  let aacPrefetchStarting = null;
   const startAacPrefetch = () => {
-    if (aacPrefetchBox.current || !qualityLadder.includes("aac") || tokens.signal?.aborted) return;
-    const ctl = new AbortController();
-    const propagate = () => ctl.abort(tokens.signal?.reason);
-    tokens.signal?.addEventListener("abort", propagate, { once: true });
-    const promise = (async () => {
+    if (aacPrefetchStarting || aacPrefetchBox.current || !qualityLadder.includes("aac") || tokens.signal?.aborted) return;
+    const wrapper = activeWrapper;
+    if (!wrapper || (wrapper.maxConcurrency ?? 1) < 2) return;
+    aacPrefetchStarting = (async () => {
+      let extraLease = null;
       try {
-        return await runQuality("aac", ctl.signal);
-      } catch (e2) {
-        return { picked: null, error: e2?.message || "AAC prefetch failed" };
-      } finally {
-        try {
-          tokens.signal?.removeEventListener("abort", propagate);
-        } catch {
+        const acquired = await tryAcquireWrapperLease({
+          url: wrapper.url,
+          holder: `${leaseHolder}:aac`,
+          maxConcurrency: wrapper.maxConcurrency ?? 1
+        });
+        if (acquired.status !== "acquired") return;
+        extraLease = acquired.lease;
+        if (aacPrefetchBox.current || found || tokens.signal?.aborted) return;
+        const ctl = new AbortController();
+        const leaseForRun = extraLease;
+        const propagate = () => ctl.abort(tokens.signal?.reason);
+        tokens.signal?.addEventListener("abort", propagate, { once: true });
+        const promise = (async () => {
+          try {
+            return await runQuality("aac", ctl.signal);
+          } catch (e2) {
+            return { picked: null, error: e2?.message || "AAC prefetch failed" };
+          } finally {
+            try {
+              tokens.signal?.removeEventListener("abort", propagate);
+            } catch {
+            }
+            void leaseForRun.release().catch(() => false);
+          }
+        })();
+        if (found || tokens.signal?.aborted) {
+          ctl.abort(tokens.signal?.reason ?? new Error("AAC fallback no longer needed"));
+          await promise;
+          return;
         }
+        aacPrefetchBox.current = { promise, ctl };
+        extraLease = null;
+        console.warn(`[apple] ${useId}: first ALAC corruption detected - warming AAC fallback using a spare decryptor slot`);
+      } catch {
+      } finally {
+        if (extraLease) void extraLease.release().catch(() => false);
       }
-    })();
-    aacPrefetchBox.current = { promise, ctl };
-    console.warn(`[apple] ${useId}: first ALAC corruption detected \u2014 warming AAC fallback in parallel`);
+    })().finally(() => {
+      aacPrefetchStarting = null;
+    });
   };
   let found = null;
+  let foundMedia;
   let lastErr = "";
   let skipStandardAlac = false;
   for (const q of qualityLadder) {
@@ -29886,9 +30032,11 @@ async function downloadAppleNative(adamId, quality, tokens) {
     }
     if (result.picked) {
       found = result.picked;
+      foundMedia = result.media;
       break;
     }
   }
+  if (aacPrefetchStarting) await aacPrefetchStarting;
   if (aacPrefetchBox.current) {
     aacPrefetchBox.current.ctl.abort(new Error("AAC fallback no longer needed"));
     await aacPrefetchBox.current.promise;
@@ -29904,7 +30052,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
   const dest = tmpOutPath("apple-native", "m4a");
   fs5.renameSync(found.file, dest);
   cleanupWork();
-  return { file: dest, size: fs5.statSync(dest).size, format: "m4a" };
+  return { file: dest, size: fs5.statSync(dest).size, format: "m4a", media: foundMedia };
 }
 async function gwFetch(path9, token, opts = {}, retried = false) {
   const axios2 = (await Promise.resolve().then(() => (init_axios2(), axios_exports))).default;
@@ -29947,12 +30095,14 @@ function pickAmazonStream(streams, requested) {
     "Atmos_EC-3": ["EC3"],
     "Atmos_AC-4": ["AC4"]
   };
+  const codecScore = (s2) => /flac/i.test(s2.codecs ?? "") ? 40 : /alac/i.test(s2.codecs ?? "") ? 35 : /aac|mp4a/i.test(s2.codecs ?? "") ? 10 : /ec-?3|ac-?4/i.test(s2.codecs ?? "") ? 5 : 0;
+  const objectiveScore = (s2) => codecScore(s2) * 1e9 + (Number(s2.bit_depth ?? 0) || 0) * 1e7 + (Number(s2.audio_sampling_rate ?? 0) || 0) * 100 + Math.min(9999999, Number(s2.bandwidth ?? 0) || 0);
   const order = pref[requested] ?? ["HD", "UHD", "SD"];
   for (const tier of order) {
-    const match = streams.find((s2) => (s2.quality ?? "").startsWith(tier) || s2.track_type === tier);
-    if (match) return match;
+    const matches = streams.filter((s2) => (s2.quality ?? "").startsWith(tier) || s2.track_type === tier);
+    if (matches.length) return matches.reduce((a2, b2) => objectiveScore(b2) > objectiveScore(a2) ? b2 : a2);
   }
-  return streams.reduce((a2, b2) => (b2.bandwidth ?? 0) > (a2.bandwidth ?? 0) ? b2 : a2);
+  return streams.reduce((a2, b2) => objectiveScore(b2) > objectiveScore(a2) ? b2 : a2);
 }
 async function amazonWidevineKey(pssh, token, rid = "", asin = "") {
   materializeSessions();
@@ -30005,7 +30155,7 @@ async function resolveAmazonStreams(asin, quality, tokens) {
   if (token) token = await amazonToken2({ tokens }).catch(() => token) || token;
   let gatewayErr = null;
   if (token) {
-    const ladder = [.../* @__PURE__ */ new Set([quality === "Master" ? "Max" : quality, "Normal", "Free", "Low"])];
+    const ladder = [.../* @__PURE__ */ new Set([quality === "Master" ? "Max" : quality, "High", "Normal", "Medium", "Low", "Free"])];
     let lastErr = null;
     let ineligibleSeen = false;
     for (const q of ladder) {
@@ -30031,7 +30181,7 @@ async function resolveAmazonStreams(asin, quality, tokens) {
     }
     if (!gatewayErr && ineligibleSeen) {
       gatewayErr = new Error(
-        `Amazon did not license any stream tier for this track (Max/Normal/Free all denied) \u2014 the linked account may need Amazon Music Unlimited, or this track may not be available on its current plan. ${lastErr?.message?.slice(0, 120) ?? ""}`
+        `Amazon did not license any stream tier for this track (all ladder tiers denied) \u2014 the linked account may need Amazon Music Unlimited, or this track may not be available on its current plan. ${lastErr?.message?.slice(0, 120) ?? ""}`
       );
     }
   } else {
@@ -30056,6 +30206,7 @@ var init_native_tools = __esm({
     init_token_pool();
     init_amazon_ranges();
     init_audio_decode_validation();
+    init_audio_quality();
     init_apple_wrapper_registry();
     init_apple_wrapper_client();
     init_account_scheduler();
@@ -30145,7 +30296,7 @@ var init_native_tools = __esm({
         if (this.starting) return this.starting;
         this.starting = (async () => {
           const creds = await this.credFile();
-          const proc = spawn2(PY_BIN, [path4.join(process.cwd(), "tools", "spotify-native.py"), "--daemon", "--creds", creds], {
+          const proc = spawn3(PY_BIN, [path4.join(process.cwd(), "tools", "spotify-native.py"), "--daemon", "--creds", creds], {
             env: { ...process.env, ...PY_ENV },
             windowsHide: true
           });
@@ -30463,7 +30614,7 @@ var init_account_evidence = __esm({
 });
 
 // lib/server-download.ts
-import { spawn as spawn3 } from "child_process";
+import { spawn as spawn4 } from "child_process";
 import { Readable as Readable3, Transform as Transform2, pipeline as pipeline2 } from "stream";
 import { pipeline as pipelineAsync } from "stream/promises";
 import fs7 from "fs";
@@ -30983,7 +31134,8 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
             title: spec.title,
             artist: spec.artist,
             signal,
-            onProgress
+            onProgress,
+            jobId: spec.jobId
           })
         );
         break;
@@ -30999,7 +31151,7 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
     }
     if (!r2) throw appleErr ?? new Error("apple native resolution failed");
     const st = fs7.statSync(r2.file);
-    return { file: r2.file, format: "m4a", contentLength: st.size };
+    return { file: r2.file, format: "m4a", contentLength: st.size, media: r2.media };
   }
   if (source === "amazon" || source === "amazon-native") {
     const zQ = quality === "27" ? "Max" : quality === "7" ? "Master" : quality === "6" ? "High" : "Normal";
@@ -31026,11 +31178,13 @@ async function* singleGetGen(url2) {
   const up = await axiosStream(url2);
   yield* up.stream;
 }
-function serializeAppleNative(fn) {
-  const run = appleNativeChain.then(fn);
-  appleNativeChain = run.catch(() => {
-  });
-  return run;
+async function serializeAppleNative(fn) {
+  const release = await appleNativeSlots.acquire();
+  try {
+    return await fn();
+  } finally {
+    release();
+  }
 }
 function looksLikePreview(up, spec) {
   if (!spec.duration) return false;
@@ -31268,7 +31422,7 @@ async function produceTrackStream(spec, signal, onProgress) {
 }
 function runFfmpeg(args, timeoutMs = 3e5, childRef) {
   return new Promise((resolve, reject) => {
-    const p = spawn3(ffmpegBin(), args, { windowsHide: true });
+    const p = spawn4(ffmpegBin(), args, { windowsHide: true });
     if (childRef) childRef.p = p;
     let err = "";
     const kill = setTimeout(() => {
@@ -31289,7 +31443,7 @@ function runFfmpeg(args, timeoutMs = 3e5, childRef) {
 }
 function runFfmpegStream(args, input, childRef, timeoutMs = 3e5) {
   return new Promise((resolve, reject) => {
-    const p = spawn3(ffmpegBin(), args, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
+    const p = spawn4(ffmpegBin(), args, { windowsHide: true, stdio: ["pipe", "ignore", "pipe"] });
     if (childRef) childRef.p = p;
     let err = "";
     let settled = false;
@@ -31327,7 +31481,7 @@ function runFfmpegStream(args, input, childRef, timeoutMs = 3e5) {
 }
 function probeFileDuration(file) {
   return new Promise((resolve) => {
-    const p = spawn3(ffmpegBin(), ["-hide_banner", "-i", file], { windowsHide: true });
+    const p = spawn4(ffmpegBin(), ["-hide_banner", "-i", file], { windowsHide: true });
     let err = "";
     p.stderr.on("data", (d2) => err += d2.toString());
     const finish = () => {
@@ -31357,12 +31511,47 @@ async function validateProducedAudio(file, childRef) {
     console.warn(`[validate] decode scan inconclusive for ${path5.basename(file)} \u2014 accepting artifact unverified: ${scan.detail}`);
   }
 }
+async function assertProducedOutputHonesty(file, spec, inputMedia) {
+  if (process.env.AUDIO_OUTPUT_VALIDATE === "0") return;
+  const requested = String(spec.codec ?? "SOURCE").toUpperCase();
+  if (requested === "SOURCE") return;
+  const expected = {
+    FLAC: /^flac$/,
+    WAV: /^pcm_/,
+    ALAC: /^alac$/,
+    MP3: /^mp3$/,
+    AAC: /^aac$/,
+    OGG: /^vorbis$/,
+    OPUS: /^opus$/
+  };
+  const rule = expected[requested];
+  if (!rule) return;
+  const media = await probeAudioStreamInfo(file, ffmpegBin(), { timeoutMs: 1e4 });
+  if (!media?.codec) {
+    console.warn(`[validate] output codec probe inconclusive for ${path5.basename(file)} \u2014 accepting artifact unverified`);
+    return;
+  }
+  if (!rule.test(media.codec)) {
+    throw new Error(`produced artifact codec mismatch: requested ${requested} but output contains ${media.codec}`);
+  }
+  if (LOSSLESS_RECIPE.has(requested) && codecIsLossless(media.codec) === false) {
+    throw new Error(`produced artifact is lossy ${media.codec} inside a requested lossless ${requested} output`);
+  }
+  if (inputMedia?.sampleRate && media.sampleRate) {
+    if (LOSSLESS_RECIPE.has(requested) && media.sampleRate !== inputMedia.sampleRate) {
+      throw new Error(`lossless conversion changed sample rate ${inputMedia.sampleRate}Hz -> ${media.sampleRate}Hz; refusing quality-altering output`);
+    }
+    if (requested !== "OPUS" && media.sampleRate > inputMedia.sampleRate) {
+      throw new Error(`output sample rate was raised ${inputMedia.sampleRate}Hz -> ${media.sampleRate}Hz; refusing upsampled audio`);
+    }
+  }
+}
 function probeAudioCodec(file, decryptKey) {
   return new Promise((resolve) => {
     const args = ["-hide_banner"];
     if (decryptKey) args.push("-decryption_key", decryptKey);
     args.push("-i", file);
-    const p = spawn3(ffmpegBin(), args, { windowsHide: true });
+    const p = spawn4(ffmpegBin(), args, { windowsHide: true });
     let err = "";
     p.stderr.on("data", (d2) => err += d2.toString());
     p.on("close", () => resolve(err.match(/Audio:\s*([a-zA-Z0-9_]+)/)?.[1]?.toLowerCase() ?? ""));
@@ -31492,7 +31681,7 @@ function pickOutput(spec, inExt) {
 }
 function assertHonestLosslessOutput(spec, inExt, actualCodec = "") {
   if (!LOSSLESS_RECIPE.has(String(spec.codec))) return;
-  const lossy = LOSSY_EXT.has(inExt) || LOSSY_CODEC.has(actualCodec);
+  const lossy = LOSSY_EXT.has(inExt) || LOSSY_CODEC2.has(actualCodec);
   if (!lossy) return;
   throw new Error(
     `refusing lossy-to-lossless repackaging: the platform supplied ${actualCodec || inExt} audio, so ${spec.codec} output would misrepresent the quality. Use SOURCE/native output or choose an honestly lossless platform rendition.`
@@ -31608,6 +31797,7 @@ async function stageToFile(spec, jobId, signal, upstream) {
       );
       const st2 = fs7.statSync(outFile);
       await validateProducedAudio(outFile, ffRef);
+      await assertProducedOutputHonesty(outFile, spec, up.media);
       disarmAbort();
       return { file: outFile, ext: outExt, size: st2.size, dir, servedBy: up.servedBy, isPreview: up.isPreview };
     }
@@ -31675,6 +31865,7 @@ async function stageToFile(spec, jobId, signal, upstream) {
     }
     if (noWork && outExt === inExt) {
       await validateProducedAudio(src, ffRef);
+      await assertProducedOutputHonesty(src, spec, up.media);
       disarmAbort();
       return { file: src, ext: outExt, size: fs7.statSync(src).size, dir, servedBy: up.servedBy, isPreview: up.isPreview };
     }
@@ -31714,6 +31905,7 @@ async function stageToFile(spec, jobId, signal, upstream) {
     }
     const st = fs7.statSync(outFile);
     await validateProducedAudio(outFile, ffRef);
+    await assertProducedOutputHonesty(outFile, spec, up.media);
     disarmAbort();
     return { file: outFile, ext: outExt, size: st.size, dir, servedBy: up.servedBy, isPreview: up.isPreview };
   } catch (e2) {
@@ -31787,7 +31979,7 @@ function specFromTrack(track, base) {
     filename: filename || title
   };
 }
-var CODEC, EXT_OF_FORMAT, RE_REGION, RE_ENTITLE, RE_PREVIEW, RETRYABLE_NET, sleepMs, retryBackoffMs, positiveIntEnv, Semaphore, pipelineSlots, ctBase, CT_FORMAT, SEG_TRIES, rangeEnd, appleNativeChain, ACCOUNT_ROTATION, STREAMABLE_IN, artCache, ART_TTL, ARTWORK_MAX_BYTES, LOSSLESS_RECIPE, LOSSY_EXT, LOSSY_CODEC, progressMap, PROGRESS_TTL, sweepCounter, remoteProgressAt, JOB_TTL, jobs, STAGED_TTL_MS;
+var CODEC, EXT_OF_FORMAT, RE_REGION, RE_ENTITLE, RE_PREVIEW, RETRYABLE_NET, sleepMs, retryBackoffMs, positiveIntEnv, Semaphore, pipelineSlots, ctBase, CT_FORMAT, SEG_TRIES, rangeEnd, APPLE_NATIVE_LOCAL_CONCURRENCY, appleNativeSlots, ACCOUNT_ROTATION, STREAMABLE_IN, artCache, ART_TTL, ARTWORK_MAX_BYTES, LOSSLESS_RECIPE, LOSSY_EXT, LOSSY_CODEC2, progressMap, PROGRESS_TTL, sweepCounter, remoteProgressAt, JOB_TTL, jobs, STAGED_TTL_MS;
 var init_server_download = __esm({
   async "lib/server-download.ts"() {
     "use strict";
@@ -31806,6 +31998,7 @@ var init_server_download = __esm({
     init_amazon_ranges();
     init_temp_cleanup();
     init_audio_decode_validation();
+    init_audio_quality();
     init_account_evidence();
     CODEC = {
       FLAC: { ext: "flac", codec: "flac" },
@@ -31881,7 +32074,8 @@ var init_server_download = __esm({
     };
     SEG_TRIES = positiveIntEnv("DASH_SEGMENT_RETRIES", 8);
     rangeEnd = (r2) => parseInt(r2.split("-")[1] ?? "0") || 0;
-    appleNativeChain = Promise.resolve();
+    APPLE_NATIVE_LOCAL_CONCURRENCY = Math.max(1, Math.min(8, Number(process.env.APPLE_NATIVE_LOCAL_CONCURRENCY ?? 3) || 3));
+    appleNativeSlots = new Semaphore(APPLE_NATIVE_LOCAL_CONCURRENCY);
     ACCOUNT_ROTATION = {
       qobuz: { tokenField: "qobuzAuthToken", envVar: "QOBUZ_AUTH_TOKENS", label: "Qobuz" },
       deezer: { tokenField: "deezerArl", envVar: "DEEZER_ARL", label: "Deezer" },
@@ -31897,7 +32091,7 @@ var init_server_download = __esm({
     ARTWORK_MAX_BYTES = 20 * 1024 * 1024;
     LOSSLESS_RECIPE = /* @__PURE__ */ new Set(["FLAC", "WAV", "ALAC"]);
     LOSSY_EXT = /* @__PURE__ */ new Set(["mp3", "ogg", "opus", "webm"]);
-    LOSSY_CODEC = /* @__PURE__ */ new Set(["mp3", "aac", "vorbis", "opus", "ac3", "eac3", "wma", "amr_nb", "amr_wb"]);
+    LOSSY_CODEC2 = /* @__PURE__ */ new Set(["mp3", "aac", "vorbis", "opus", "ac3", "eac3", "wma", "amr_nb", "amr_wb"]);
     progressMap = globalThis.__dlProgress ??= /* @__PURE__ */ new Map();
     PROGRESS_TTL = 5 * 60 * 1e3;
     sweepCounter = 0;
@@ -32028,8 +32222,8 @@ function credList(ctx) {
   return out;
 }
 async function getAppToken(ctx, cred) {
-  const cached = appTokens.get(cred.id);
-  if (cached && cached.expiresAt > Date.now() + 6e4) return cached.token;
+  const cached2 = appTokens.get(cred.id);
+  if (cached2 && cached2.expiresAt > Date.now() + 6e4) return cached2.token;
   const res = await axios_default.post("https://accounts.spotify.com/api/token", new URLSearchParams({ grant_type: "client_credentials" }).toString(), {
     headers: { Authorization: `Basic ${Buffer.from(`${cred.id}:${cred.secret}`).toString("base64")}`, "Content-Type": "application/x-www-form-urlencoded" },
     timeout: 15e3
@@ -33596,6 +33790,82 @@ var init_recent_downloads_server = __esm({
   }
 });
 
+// lib/apple-capacity.ts
+function hashObject(raw) {
+  const out = {};
+  if (Array.isArray(raw)) {
+    for (let i2 = 0; i2 + 1 < raw.length; i2 += 2) out[String(raw[i2])] = raw[i2 + 1];
+  } else if (raw && typeof raw === "object") Object.assign(out, raw);
+  return out;
+}
+async function registeredWorkerCapacity(capability) {
+  const cacheMs = Math.max(1e4, Number(process.env.WORKER_CAPACITY_CACHE_MS ?? 3e4) || 3e4);
+  if (workerCapacityCached && Date.now() - workerCapacityCached.at < cacheMs) {
+    return workerCapacityCached[capability];
+  }
+  const raw = hashObject(await cmd("HGETALL", "workers").catch(() => ({})));
+  const freshMs = Math.max(9e4, Number(process.env.WORKER_REGISTRY_HEARTBEAT_MS ?? 45e3) * 2.5 || 112500);
+  const now = Date.now();
+  let generic = 0;
+  let apple = 0;
+  for (const value of Object.values(raw)) {
+    try {
+      const worker = JSON.parse(String(value));
+      if (!worker || now - Number(worker.at ?? 0) > freshMs) continue;
+      const caps = Array.isArray(worker.caps) ? worker.caps.map(String) : [];
+      const concurrency = Math.max(0, Math.min(16, Number(worker.concurrency ?? 0) || 0));
+      if (caps.includes("generic")) generic += concurrency;
+      if (caps.includes("apple")) apple += concurrency;
+    } catch {
+    }
+  }
+  workerCapacityCached = { at: now, generic, apple };
+  return capability === "generic" ? generic : apple;
+}
+async function genericLaneInflightCap() {
+  const explicit = Number(process.env.GLOBAL_MAX_INFLIGHT_GENERIC ?? 0);
+  if (Number.isFinite(explicit) && explicit > 0) return Math.max(1, Math.min(64, Math.floor(explicit)));
+  const discovered = await registeredWorkerCapacity("generic").catch(() => 0);
+  if (discovered > 0) return Math.max(1, Math.min(64, discovered));
+  return Math.max(1, Number(process.env.GLOBAL_MAX_INFLIGHT ?? 3) || 3);
+}
+function explicitAppleInflightCap() {
+  const raw = process.env.GLOBAL_MAX_INFLIGHT_APPLE;
+  if (raw === void 0 || raw === "") return null;
+  const n2 = Number(raw);
+  return Number.isFinite(n2) && n2 > 0 ? Math.max(1, Math.min(32, Math.floor(n2))) : null;
+}
+async function appleLaneInflightCap() {
+  const explicit = explicitAppleInflightCap();
+  if (explicit) return explicit;
+  const cacheMs = Math.max(15e3, Number(process.env.APPLE_CAPACITY_CACHE_MS ?? 6e4) || 6e4);
+  if (cached && Date.now() - cached.at < cacheMs) return cached.capacity;
+  let capacity = 0;
+  const registered = await listRegisteredWrappers().catch(() => []);
+  const registeredUrls = new Set(registered.map((w) => w.url));
+  for (const wrapper of registered) capacity += Math.max(1, Math.min(8, Number(wrapper.maxConcurrency ?? 1) || 1));
+  const staticMax = Math.max(1, Math.min(8, Number(process.env.APPLE_WRAPPER_MAX_CONCURRENCY ?? 1) || 1));
+  for (const url2 of configuredAppleWrapperUrls(getSetting("appleWrapperUrl"))) {
+    if (!registeredUrls.has(url2)) capacity += staticMax;
+  }
+  let normalized = Math.max(1, Math.min(32, capacity || 1));
+  const appleWorkers = await registeredWorkerCapacity("apple").catch(() => 0);
+  if (appleWorkers > 0) normalized = Math.max(1, Math.min(normalized, appleWorkers));
+  cached = { at: Date.now(), capacity: normalized };
+  return normalized;
+}
+var cached, workerCapacityCached;
+var init_apple_capacity = __esm({
+  "lib/apple-capacity.ts"() {
+    "use strict";
+    init_apple_wrapper_registry();
+    init_token_pool();
+    init_queue();
+    cached = null;
+    workerCapacityCached = null;
+  }
+});
+
 // worker/index.ts
 var index_exports = {};
 import http5 from "http";
@@ -34178,7 +34448,14 @@ async function main() {
         await sleep2(150);
         continue;
       }
-      const claim = await dequeueJob(QUEUES, WORKER_ID, LEASE_MS);
+      const capOverrides = {};
+      const [appleCap, genericCap] = await Promise.all([
+        QUEUES.includes(QUEUE_APPLE) ? appleLaneInflightCap().catch(() => null) : Promise.resolve(null),
+        QUEUES.includes(QUEUE_GENERIC) ? genericLaneInflightCap().catch(() => null) : Promise.resolve(null)
+      ]);
+      if (appleCap) capOverrides[QUEUE_APPLE] = appleCap;
+      if (genericCap) capOverrides[QUEUE_GENERIC] = genericCap;
+      const claim = await dequeueJob(QUEUES, WORKER_ID, LEASE_MS, capOverrides);
       errorStreak = 0;
       if (!claim) {
         idle++;
@@ -34216,6 +34493,7 @@ var init_index = __esm({
     init_live_download();
     init_recent_downloads_server();
     init_temp_cleanup();
+    init_apple_capacity();
     init_content_disposition();
     axios_default.defaults.httpAgent = new http5.Agent({ keepAlive: true, maxSockets: 64 });
     axios_default.defaults.httpsAgent = new https4.Agent({ keepAlive: true, maxSockets: 64 });
