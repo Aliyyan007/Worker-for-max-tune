@@ -22102,6 +22102,11 @@ async function resolveTidalTrack(trackId, quality, ctx) {
         continue;
       }
       if (status === 403 || status === 404 || status === 409 || status === 422) {
+        const detail = `${e2?.response?.data?.detail ?? ""} ${e2?.response?.data?.errors?.[0]?.detail ?? ""} ${e2?.response?.data?.errors?.[0]?.code ?? ""}`;
+        if (status === 403 && /prerequisite|required playback/i.test(detail)) {
+          await invalidateRetiredTidalSession(ctx);
+          throw new DownloadError("auth", "Tidal retired the API client that minted the stored playback session. Reconnect once through Admin \u2192 Connect Tidal, then retry the download", { noPreviewFallback: true });
+        }
         v2Err = new DownloadError("entitlement", `Tidal ${format} tier is unavailable for this account or track`);
         continue;
       }
