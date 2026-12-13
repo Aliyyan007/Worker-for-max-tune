@@ -34402,6 +34402,11 @@ async function workerRegistryHeartbeat() {
     at: Date.now()
   })).catch(() => {
   });
+  if (Date.now() - lastRegistryCleanup > 5 * 6e4) {
+    lastRegistryCleanup = Date.now();
+    const removed = await cmd("EVAL", REGISTRY_CLEANUP_LUA, 1, "workers", Date.now(), REGISTRY_STALE_MS).catch(() => 0);
+    if (Number(removed) > 0) console.log(`[worker] registry cleanup removed ${Number(removed)} stale entr${Number(removed) === 1 ? "y" : "ies"}`);
+  }
 }
 function bearerAuthorized(header, expected) {
   const got = /^Bearer\s+(.+)$/i.exec(header ?? "")?.[1]?.trim() ?? "";
@@ -34474,11 +34479,12 @@ async function main() {
   }
   const drainDeadline = Date.now() + 3e4;
   while (active && Date.now() < drainDeadline) await sleep2(250);
+  await cmd("HDEL", "workers", WORKER_ID).catch(() => 0);
   server.close();
   console.log(`[worker] stopped \u2014 active=${active}`);
   process.exit(active ? 1 : 0);
 }
-var CAPS, QUEUES, POLL_MS, IDLE_POLL_MAX_MS, CONFIG_SYNC_INTERVAL_MS, REGISTRY_HEARTBEAT_MS, CONCURRENCY, MAX_ATTEMPTS, INLINE_RESULT_MAX, WORKER_ID, sleep2, stopping, active, wakePending, wakeWaiters, lastConfigVersion, configSyncInFlight, metrics, liveSessions, LIVE_SESSION_TTL_MS, LIVE_IDLE_CLEANUP_MS, LIVE_STREAM_IDLE_TIMEOUT_MS, LIVE_STREAM_MAX_DURATION_MS, LIVE_MAX_STREAMS, LIVE_MIME, PORT, readyRedisProbe, READY_REDIS_PROBE_TTL_MS, server;
+var CAPS, QUEUES, POLL_MS, IDLE_POLL_MAX_MS, CONFIG_SYNC_INTERVAL_MS, REGISTRY_HEARTBEAT_MS, CONCURRENCY, MAX_ATTEMPTS, INLINE_RESULT_MAX, WORKER_ID, sleep2, stopping, active, wakePending, wakeWaiters, lastConfigVersion, configSyncInFlight, metrics, liveSessions, LIVE_SESSION_TTL_MS, LIVE_IDLE_CLEANUP_MS, LIVE_STREAM_IDLE_TIMEOUT_MS, LIVE_STREAM_MAX_DURATION_MS, LIVE_MAX_STREAMS, LIVE_MIME, REGISTRY_STALE_MS, REGISTRY_CLEANUP_LUA, lastRegistryCleanup, PORT, readyRedisProbe, READY_REDIS_PROBE_TTL_MS, server;
 var init_index = __esm({
   async "worker/index.ts"() {
     "use strict";
@@ -34541,6 +34547,26 @@ var init_index = __esm({
       ogg: "audio/ogg",
       wav: "audio/wav"
     };
+    REGISTRY_STALE_MS = Math.max(9e4, Number(process.env.WORKER_REGISTRY_HEARTBEAT_MS ?? 45e3) * 2.5 || 112500);
+    REGISTRY_CLEANUP_LUA = `
+local now = tonumber(ARGV[1])
+local staleMs = tonumber(ARGV[2])
+local removed = 0
+for _, id in ipairs(redis.call('HKEYS', KEYS[1])) do
+  local raw = redis.call('HGET', KEYS[1], id)
+  local at = 0
+  if raw then
+    local ok, decoded = pcall(cjson.decode, raw)
+    if ok and decoded and decoded.at then at = tonumber(decoded.at) or 0 end
+  end
+  if at <= 0 or now - at > staleMs then
+    redis.call('HDEL', KEYS[1], id)
+    removed = removed + 1
+  end
+end
+return removed
+`;
+    lastRegistryCleanup = 0;
     PORT = Number(process.env.PORT ?? 3101);
     readyRedisProbe = null;
     READY_REDIS_PROBE_TTL_MS = Math.max(6e4, Number(process.env.READY_REDIS_PROBE_TTL_MS ?? 5 * 6e4) || 5 * 6e4);
