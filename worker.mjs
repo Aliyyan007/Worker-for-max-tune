@@ -19424,7 +19424,7 @@ async function enqueueJob(id, payload, source, kind = "track") {
 async function evalScript(script, keys, args) {
   return cmd("EVAL", script, keys.length, ...keys, ...args);
 }
-async function recoverStaleJobs(queue, limit = 20, maxAttempts = Number(process.env.JOB_MAX_ATTEMPTS ?? 3)) {
+async function recoverStaleJobs(queue, limit = 20, maxAttempts = Number(process.env.JOB_MAX_ATTEMPTS ?? 5)) {
   if (!queueEnabled()) return 0;
   return Number(await evalScript(RECOVER_LUA, [queue, INFLIGHT], [Date.now(), limit, maxAttempts]) ?? 0);
 }
@@ -19434,7 +19434,7 @@ async function recoverDelayedJobs(limit = 50) {
 }
 async function dequeueJob(queues, workerId, leaseMs = LEASE_MS) {
   if (!queueEnabled() || !queues.length) return null;
-  const maxAttempts = Math.max(1, Number(process.env.JOB_MAX_ATTEMPTS ?? 3) || 3);
+  const maxAttempts = Math.max(1, Number(process.env.JOB_MAX_ATTEMPTS ?? 5) || 5);
   for (let spins = 0; spins < 20; spins++) {
     const res = await evalScript(CLAIM_LUA, [...queues, INFLIGHT, DELAYED], [workerId, Date.now(), leaseMs, ...queues.map((q) => inflightCapFor(q)), maxAttempts]);
     if (!res) break;
@@ -30059,7 +30059,7 @@ var init_native_tools = __esm({
     init_apple_wrapper_registry();
     init_apple_wrapper_client();
     init_account_scheduler();
-    TIMEOUT_MS = 3e5;
+    TIMEOUT_MS = 6e5;
     AMDL_MAX_MEMORY_LIMIT_MB = Math.max(1, Number(process.env.AMDL_MAX_MEMORY_LIMIT_MB ?? 1) || 1);
     sleep = (ms) => new Promise((r2) => setTimeout(r2, ms));
     PY_ENV = { PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: "python" };
@@ -30504,7 +30504,7 @@ function classifyDlError(e2) {
   if (RETRYABLE_NET.test(`${e2?.code ?? ""} ${e2?.message ?? ""}`)) return "network";
   return "unavailable";
 }
-async function axiosBuf(url2, headers2 = {}, timeout = 3e5, tries = 3) {
+async function axiosBuf(url2, headers2 = {}, timeout = 3e5, tries = positiveIntEnv("UPSTREAM_BUFFER_RETRIES", 8)) {
   let last;
   for (let i2 = 0; i2 < tries; i2++) {
     try {
@@ -30512,9 +30512,9 @@ async function axiosBuf(url2, headers2 = {}, timeout = 3e5, tries = 3) {
       return Buffer.from(r2.data);
     } catch (e2) {
       last = e2;
-      const retriable = RETRYABLE_NET.test(String(e2?.code ?? "") + " " + String(e2?.message ?? "")) || (e2?.response?.status ?? 0) >= 500;
+      const retriable = RETRYABLE_NET.test(String(e2?.code ?? "") + " " + String(e2?.message ?? "")) || [408, 429].includes(e2?.response?.status) || (e2?.response?.status ?? 0) >= 500;
       if (!retriable || i2 === tries - 1) throw e2;
-      await new Promise((r2) => setTimeout(r2, 400 * (i2 + 1)));
+      await sleepMs(retryBackoffMs(i2 + 1));
     }
   }
   throw last;
@@ -30562,8 +30562,8 @@ async function axiosStream(url2, headers2 = {}, signal) {
   };
 }
 async function resilientStream(fetchFrom, opts = {}) {
-  const MAX_RECONNECTS = opts.maxReconnects ?? 4;
-  const IDLE_MS = 6e4;
+  const MAX_RECONNECTS = opts.maxReconnects ?? positiveIntEnv("UPSTREAM_MAX_RECONNECTS", 16);
+  const IDLE_MS = positiveIntEnv("UPSTREAM_IDLE_MS", 12e4);
   const out = new Readable3({
     read() {
       cur?.resume();
@@ -30571,6 +30571,7 @@ async function resilientStream(fetchFrom, opts = {}) {
     destroy(_e, cb) {
       ended = true;
       stopIdle();
+      if (reconnectTimer) clearTimeout(reconnectTimer);
       try {
         cur?.destroy();
       } catch {
@@ -30586,6 +30587,7 @@ async function resilientStream(fetchFrom, opts = {}) {
   let connecting = false;
   let skip = 0;
   let idle = null;
+  let reconnectTimer = null;
   let contentType = "";
   const resetIdle = () => {
     if (idle) clearTimeout(idle);
@@ -30654,6 +30656,7 @@ async function resilientStream(fetchFrom, opts = {}) {
   const finish = () => {
     ended = true;
     stopIdle();
+    if (reconnectTimer) clearTimeout(reconnectTimer);
     out.push(null);
   };
   const resume = (why) => {
@@ -30669,15 +30672,32 @@ async function resilientStream(fetchFrom, opts = {}) {
       cur?.destroy();
     } catch {
     }
-    if (opts.signal?.aborted || reconnects++ >= MAX_RECONNECTS) {
+    if (reconnectTimer || connecting) return;
+    if (opts.signal?.aborted || reconnects >= MAX_RECONNECTS) {
       ended = true;
       stopIdle();
-      out.destroy(opts.signal?.aborted ? new Error("cancelled") : new Error(`upstream dropped \u2014 ${reconnects - 1} reconnects exhausted${why?.message ? `: ${why.message}` : ""}`));
+      out.destroy(opts.signal?.aborted ? new Error("cancelled") : new Error(`upstream dropped \u2014 ${reconnects} reconnects exhausted${why?.message ? `: ${why.message}` : ""}`));
       return;
     }
-    connect(received).catch((e2) => resume(e2));
+    reconnects++;
+    const delay = retryBackoffMs(reconnects);
+    console.warn(`[upstream] retry ${reconnects}/${MAX_RECONNECTS} in ${Math.round(delay / 100) / 10}s`);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      connect(received).catch((e2) => resume(e2));
+    }, delay);
   };
-  await connect(0);
+  const initialTries = Math.min(6, MAX_RECONNECTS);
+  for (let attempt = 1; ; attempt++) {
+    try {
+      await connect(0);
+      break;
+    } catch (e2) {
+      const retriable = RETRYABLE_NET.test(String(e2?.code ?? "") + " " + String(e2?.message ?? "")) || [408, 429].includes(e2?.response?.status) || (e2?.response?.status ?? 0) >= 500;
+      if (!retriable || attempt >= initialTries) throw e2;
+      await sleepMs(retryBackoffMs(attempt));
+    }
+  }
   return { stream: out, length: total, contentType };
 }
 function sniffExt(head) {
@@ -30741,7 +30761,7 @@ async function fetchSeg(url2, tries = SEG_TRIES) {
       return Buffer.from((await axios_default.get(url2, { responseType: "arraybuffer", timeout: 3e4 })).data);
     } catch (e2) {
       last = e2;
-      await new Promise((r2) => setTimeout(r2, 300 * (i2 + 1)));
+      await sleepMs(retryBackoffMs(i2 + 1));
     }
   }
   throw last;
@@ -31767,7 +31787,7 @@ function specFromTrack(track, base) {
     filename: filename || title
   };
 }
-var CODEC, EXT_OF_FORMAT, RE_REGION, RE_ENTITLE, RE_PREVIEW, RETRYABLE_NET, Semaphore, pipelineSlots, ctBase, CT_FORMAT, SEG_TRIES, rangeEnd, appleNativeChain, ACCOUNT_ROTATION, STREAMABLE_IN, artCache, ART_TTL, ARTWORK_MAX_BYTES, LOSSLESS_RECIPE, LOSSY_EXT, LOSSY_CODEC, progressMap, PROGRESS_TTL, sweepCounter, remoteProgressAt, JOB_TTL, jobs, STAGED_TTL_MS;
+var CODEC, EXT_OF_FORMAT, RE_REGION, RE_ENTITLE, RE_PREVIEW, RETRYABLE_NET, sleepMs, retryBackoffMs, positiveIntEnv, Semaphore, pipelineSlots, ctBase, CT_FORMAT, SEG_TRIES, rangeEnd, appleNativeChain, ACCOUNT_ROTATION, STREAMABLE_IN, artCache, ART_TTL, ARTWORK_MAX_BYTES, LOSSLESS_RECIPE, LOSSY_EXT, LOSSY_CODEC, progressMap, PROGRESS_TTL, sweepCounter, remoteProgressAt, JOB_TTL, jobs, STAGED_TTL_MS;
 var init_server_download = __esm({
   async "lib/server-download.ts"() {
     "use strict";
@@ -31816,7 +31836,10 @@ var init_server_download = __esm({
     RE_REGION = /region.?lock|storefront|not available in|geo.?loc|geo.?block|WrongGeolocation|market.?restrict|restrictions?|no stream URL|did not return a track token|not streamable|unavailable|Cannot get alternative|no playable stream|no usable.*stream/i;
     RE_ENTITLE = /eligible|entitle|premium.?required|subscription|tier|license|expired|session|access token|no usable|unauthor|401|403|token|credential|BadCredentials|not connected/i;
     RE_PREVIEW = /preview|sample/i;
-    RETRYABLE_NET = /ECONNRESET|ECONNABORTED|ETIMEDOUT|EPIPE|ENETRESET|ENETUNREACH|ENOTFOUND|EAI_AGAIN|socket|terminated/i;
+    RETRYABLE_NET = /ECONNRESET|ECONNABORTED|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH|EPIPE|ENETRESET|ENETUNREACH|ENOTFOUND|EAI_AGAIN|socket|terminated|fetch failed|network/i;
+    sleepMs = (ms) => new Promise((r2) => setTimeout(r2, ms));
+    retryBackoffMs = (attempt, base = 1e3, cap = 15e3) => Math.min(cap, base * 2 ** Math.max(0, attempt - 1)) + Math.floor(Math.random() * 250);
+    positiveIntEnv = (name, fallback) => Math.max(1, Number(process.env[name] ?? fallback) || fallback);
     Semaphore = class {
       constructor(max) {
         this.max = max;
@@ -31856,7 +31879,7 @@ var init_server_download = __esm({
       "audio/webm": "webm",
       "audio/wav": "wav"
     };
-    SEG_TRIES = 3;
+    SEG_TRIES = positiveIntEnv("DASH_SEGMENT_RETRIES", 8);
     rangeEnd = (r2) => parseInt(r2.split("-")[1] ?? "0") || 0;
     appleNativeChain = Promise.resolve();
     ACCOUNT_ROTATION = {
@@ -33737,6 +33760,15 @@ async function handleLiveRequest(req, res, url2) {
   if (!session || Date.now() >= session.expiresAt || !fs11.existsSync(session.file)) {
     if (session && session.activeStreams === 0) destroyLiveSession(session);
     const j = await jobGet(id).catch(() => null);
+    if (j?.stage === "done") {
+      const objectKey2 = j.resultJson && typeof j.resultJson === "object" ? String(j.resultJson.objectKey ?? "") : "";
+      const published = objectKey2 && j.resultName ? presignGet(objectKey2, String(j.resultName), 6 * 3600) : typeof j.resultUrl === "string" ? j.resultUrl : "";
+      if (published) {
+        res.writeHead(302, { ...liveCorsHeaders(), Location: published, "X-Live-Artifact": "published-fallback" });
+        res.end();
+        return;
+      }
+    }
     const terminal = j?.stage === "done" || j?.stage === "error";
     sendLiveJson(res, terminal ? 410 : 202, {
       ok: false,
@@ -34064,7 +34096,7 @@ async function processClaim(claim) {
       }
     } else if (attempt < MAX_ATTEMPTS && retriableFailure(e2)) {
       metrics.retried++;
-      const backoff = Math.min(3e4, 2e3 * 2 ** Math.max(0, attempt - 1));
+      const backoff = Math.min(9e4, 2e3 * 2 ** Math.max(0, attempt - 1));
       const retryWake = setTimeout(signalWake, Math.min(backoff + 250, 6e4));
       retryWake.unref?.();
       await retryJob(id, msg, backoff, token).catch(async () => {
@@ -34194,7 +34226,7 @@ var init_index = __esm({
     CONFIG_SYNC_INTERVAL_MS = Math.max(6e4, Number(process.env.WORKER_CONFIG_SYNC_INTERVAL_MS ?? 5 * 6e4) || 5 * 6e4);
     REGISTRY_HEARTBEAT_MS = Math.max(15e3, Number(process.env.WORKER_REGISTRY_HEARTBEAT_MS ?? 45e3) || 45e3);
     CONCURRENCY = Math.max(1, Number(process.env.WORKER_CONCURRENCY ?? 3) || 3);
-    MAX_ATTEMPTS = Math.max(1, Number(process.env.JOB_MAX_ATTEMPTS ?? 3));
+    MAX_ATTEMPTS = Math.max(1, Number(process.env.JOB_MAX_ATTEMPTS ?? 5));
     INLINE_RESULT_MAX = 8 * 1024 * 1024;
     WORKER_ID = `${os4.hostname()}-${process.pid}-${Math.random().toString(16).slice(2, 8)}`;
     sleep2 = (ms) => new Promise((r2) => setTimeout(r2, ms));
@@ -34217,7 +34249,7 @@ var init_index = __esm({
     };
     liveSessions = /* @__PURE__ */ new Map();
     LIVE_SESSION_TTL_MS = Number(process.env.LIVE_SESSION_TTL_MS ?? 10 * 60 * 1e3);
-    LIVE_IDLE_CLEANUP_MS = Number(process.env.LIVE_IDLE_CLEANUP_MS ?? 45 * 1e3);
+    LIVE_IDLE_CLEANUP_MS = Number(process.env.LIVE_IDLE_CLEANUP_MS ?? 5 * 60 * 1e3);
     LIVE_STREAM_IDLE_TIMEOUT_MS = Number(process.env.LIVE_STREAM_IDLE_TIMEOUT_MS ?? 10 * 60 * 1e3);
     LIVE_STREAM_MAX_DURATION_MS = Number(process.env.LIVE_STREAM_MAX_DURATION_MS ?? 2 * 60 * 60 * 1e3);
     LIVE_MAX_STREAMS = Math.max(1, Number(process.env.LIVE_MAX_STREAMS ?? 6));
