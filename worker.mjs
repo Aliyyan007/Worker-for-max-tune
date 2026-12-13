@@ -21071,9 +21071,10 @@ var init_types = __esm({
   "lib/platforms/types.ts"() {
     "use strict";
     DownloadError = class extends Error {
-      constructor(kind, msg) {
+      constructor(kind, msg, opts = {}) {
         super(msg);
         this.kind = kind;
+        this.noPreviewFallback = !!opts.noPreviewFallback;
         this.name = "DownloadError";
       }
     };
@@ -22098,7 +22099,8 @@ async function resolveTidalTrack(trackId, quality, ctx) {
         await invalidateRetiredTidalSession(ctx);
         throw new DownloadError(
           "auth",
-          "Tidal retired the API client that minted the stored playback session. Reconnect once through Admin \u2192 Connect Tidal, then retry the download"
+          "Tidal retired the API client that minted the stored playback session. Reconnect once through Admin \u2192 Connect Tidal, then retry the download",
+          { noPreviewFallback: true }
         );
       }
       if (e2?.response?.status === 404 && (e2?.response?.data?.subStatus === 2001 || /not found|unavailable/i.test(e2?.response?.data?.userMessage ?? ""))) {
@@ -30748,6 +30750,7 @@ async function spotifyPreview(id) {
 }
 function isPreviewFallbackCause(e2) {
   if (/cancelled/i.test(`${e2?.kind ?? ""} ${e2?.message ?? ""}`)) return false;
+  if (e2?.noPreviewFallback) return false;
   const kind = classifyDlError(e2);
   return kind === "entitlement" || kind === "auth";
 }
