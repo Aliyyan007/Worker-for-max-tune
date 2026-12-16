@@ -29422,6 +29422,38 @@ function spotifyCredFile() {
   }
   return found.sort((a2, b2) => fs5.statSync(b2).mtimeMs - fs5.statSync(a2).mtimeMs)[0] ?? null;
 }
+function resolvePythonBin() {
+  const envValue = process.env.NATIVE_PYTHON?.trim();
+  const isBareName = (p) => !/[\\/]/.test(p) && !/^[a-zA-Z]:/.test(p);
+  const usable = (p) => {
+    if (!p) return false;
+    if (isBareName(p)) return true;
+    try {
+      return fs5.existsSync(p);
+    } catch {
+      return false;
+    }
+  };
+  if (usable(envValue)) return envValue;
+  if (envValue) console.warn(`[native-tools] NATIVE_PYTHON=${envValue} does not exist here \u2014 falling back to probing`);
+  const candidates = [
+    "/app/.venv-worker/bin/python",
+    // Docker/Render baked-in venv
+    ".venv-worker/bin/python",
+    // local linux venv
+    ".venv-worker/Scripts/python.exe",
+    // local Windows venv
+    "python3",
+    "python"
+  ];
+  for (const candidate of candidates) {
+    if (usable(candidate)) {
+      if (candidate !== envValue) console.warn(`[native-tools] using python: ${candidate}`);
+      return candidate;
+    }
+  }
+  return "python";
+}
 function materializeSessions() {
   if (sessionsMaterialized) return;
   sessionsMaterialized = true;
@@ -30266,7 +30298,7 @@ var init_native_tools = __esm({
     AMDL_MAX_MEMORY_LIMIT_MB = Math.max(1, Number(process.env.AMDL_MAX_MEMORY_LIMIT_MB ?? 1) || 1);
     sleep = (ms) => new Promise((r2) => setTimeout(r2, ms));
     PY_ENV = { PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: "python" };
-    PY_BIN = process.env.NATIVE_PYTHON || "python";
+    PY_BIN = resolvePythonBin();
     sessionsMaterialized = false;
     sessionsHydratedAt = 0;
     librespotQueue = Promise.resolve();
