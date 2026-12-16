@@ -29725,7 +29725,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
     const results = await Promise.all(
       byLoadOrder.map(async (w) => {
         try {
-          const probe2 = await fetchWrapperJson(w, `/m3u8?adamId=${encodeURIComponent(id)}`, 25e3);
+          const probe2 = await fetchWrapperJson(w, `/m3u8?adamId=${encodeURIComponent(id)}`, 12e3);
           return { w, ok: probe2.json?.code === 0, inconclusive: !probe2.json };
         } catch {
           return { w, ok: false, inconclusive: true };
@@ -29781,48 +29781,50 @@ async function downloadAppleNative(adamId, quality, tokens) {
       jwt = await appleDevToken();
     } catch {
     }
-    if (jwt) {
-      for (const sf of searchStorefronts) {
-        for (const restrict of ["", "explicit"]) {
+    const isrc = tokens.isrc?.trim();
+    const q = [tokens.title, tokens.artist].filter(Boolean).join(" ");
+    const equivKeys = [];
+    if (jwt) for (const sf of searchStorefronts) for (const restrict of ["", "explicit"]) equivKeys.push({ sf, restrict });
+    const [equivResults, isrcResults, itunesResults] = await Promise.all([
+      Promise.all(
+        equivKeys.map(({ sf, restrict }) => {
           const qs = new URLSearchParams({ "filter[equivalents]": seedId });
           if (restrict) qs.set("restrict", restrict);
-          const res = await fetch(`https://amp-api.music.apple.com/v1/catalog/${sf}/songs?${qs}`, {
+          return fetch(`https://amp-api.music.apple.com/v1/catalog/${sf}/songs?${qs}`, {
             headers: { Authorization: `Bearer ${jwt}`, "Media-User-Token": mediaToken, Origin: "https://music.apple.com" },
             signal: AbortSignal.timeout(1e4)
-          }).catch(() => null);
-          const j = await res?.json().catch(() => null);
-          for (const s2 of j?.data ?? []) {
-            push(s2?.id);
-            for (const e2 of s2?.relationships?.equivalents?.data ?? []) push(e2?.id);
-          }
-        }
+          }).then((res) => res.json().catch(() => null)).catch(() => null);
+        })
+      ),
+      Promise.all(
+        (jwt && isrc ? searchStorefronts : []).map(
+          (sf) => fetch(`https://api.music.apple.com/v1/catalog/${sf}/songs?filter[isrc]=${encodeURIComponent(isrc)}`, {
+            headers: { Authorization: `Bearer ${jwt}`, Origin: "https://music.apple.com" },
+            signal: AbortSignal.timeout(1e4)
+          }).then((res) => res.json().catch(() => null)).catch(() => null)
+        )
+      ),
+      Promise.all((tokens.title || tokens.artist ? searchStorefronts : []).map((sf) => itunesSearch(q, sf)))
+    ]);
+    for (const j of equivResults) {
+      for (const s2 of j?.data ?? []) {
+        push(s2?.id);
+        for (const e2 of s2?.relationships?.equivalents?.data ?? []) push(e2?.id);
       }
     }
-    const isrc = tokens.isrc?.trim();
-    if (jwt && isrc) {
-      for (const sf of searchStorefronts) {
-        const res = await fetch(`https://api.music.apple.com/v1/catalog/${sf}/songs?filter[isrc]=${encodeURIComponent(isrc)}`, {
-          headers: { Authorization: `Bearer ${jwt}`, Origin: "https://music.apple.com" },
-          signal: AbortSignal.timeout(1e4)
-        }).catch(() => null);
-        const j = await res?.json().catch(() => null);
-        for (const s2 of j?.data ?? []) push(s2?.id);
-        for (const hit of j?.meta?.filters?.isrc?.[isrc] ?? []) push(hit?.id);
-      }
+    for (const j of isrcResults) {
+      for (const s2 of j?.data ?? []) push(s2?.id);
+      for (const hit of j?.meta?.filters?.isrc?.[isrc] ?? []) push(hit?.id);
     }
-    if (tokens.title || tokens.artist) {
-      const q = [tokens.title, tokens.artist].filter(Boolean).join(" ");
-      const wantTitle = (tokens.title ?? "").trim().toLowerCase();
-      const wantArtist = (tokens.artist ?? "").split(/[,&]/)[0].trim().toLowerCase();
-      for (const sf of searchStorefronts) {
-        const byName = await itunesSearch(q, sf);
-        for (const t2 of byName?.results ?? []) {
-          const name = (t2.trackName ?? "").trim().toLowerCase();
-          const artist = (t2.artistName ?? "").toLowerCase();
-          const titleOk = !wantTitle || name === wantTitle;
-          const artistOk = !wantArtist || artist.includes(wantArtist);
-          if (titleOk && artistOk) push(t2.trackId);
-        }
+    const wantTitle = (tokens.title ?? "").trim().toLowerCase();
+    const wantArtist = (tokens.artist ?? "").split(/[,&]/)[0].trim().toLowerCase();
+    for (const byName of itunesResults) {
+      for (const t2 of byName?.results ?? []) {
+        const name = (t2.trackName ?? "").trim().toLowerCase();
+        const artist = (t2.artistName ?? "").toLowerCase();
+        const titleOk = !wantTitle || name === wantTitle;
+        const artistOk = !wantArtist || artist.includes(wantArtist);
+        if (titleOk && artistOk) push(t2.trackId);
       }
     }
     return ordered;
@@ -29831,18 +29833,21 @@ async function downloadAppleNative(adamId, quality, tokens) {
   let probe = await probeWrapperFor(useId);
   if (!probe.serving.length) {
     const candidates = await collectRegionCandidates(useId);
-    for (const cid of candidates) {
-      const remapped = await probeWrapperFor(cid);
-      if (remapped.serving.length) {
-        useId = cid;
-        probe = remapped;
-        break;
+    const capped = candidates.slice(0, 8);
+    for (let i2 = 0; i2 < capped.length && !probe.serving.length; i2 += 4) {
+      const chunk = capped.slice(i2, i2 + 4);
+      const results = await Promise.all(chunk.map((cid) => probeWrapperFor(cid)));
+      const hitIndex = results.findIndex((r2) => r2.serving.length);
+      if (hitIndex >= 0) {
+        useId = chunk[hitIndex];
+        probe = results[hitIndex];
       }
     }
     if (!probe.serving.length && !probe.inconclusive.length) {
       cleanupWork();
-      throw new Error(
-        `track not available in the wrapper storefront (${wrapperStorefronts.join(",") || storefront2}) \u2014 region-locked or removed from Apple Music`
+      throw new DownloadError(
+        "region",
+        `track not available in the connected Apple Music account storefront (${wrapperStorefronts.join(",") || storefront2}) \u2014 region-locked or removed from Apple Music`
       );
     }
   }
@@ -30294,6 +30299,7 @@ var init_native_tools = __esm({
     init_apple_wrapper_registry();
     init_apple_wrapper_client();
     init_account_scheduler();
+    init_types();
     TIMEOUT_MS = 6e5;
     AMDL_MAX_MEMORY_LIMIT_MB = Math.max(1, Number(process.env.AMDL_MAX_MEMORY_LIMIT_MB ?? 1) || 1);
     sleep = (ms) => new Promise((r2) => setTimeout(r2, ms));
@@ -30732,6 +30738,7 @@ function classifyDlError(e2) {
   const msg = `${e2?.message ?? ""} ${e2?.kind ?? ""}`;
   if (/account.*(leased|cooling down)|capacity/i.test(msg) && /placed back in the queue|currently leased/i.test(msg)) return "capacity";
   if (e2 instanceof FormatMismatchError) return "tool";
+  if (RE_REGION_STRONG.test(msg)) return "region";
   if (/wrapper|lite-server|failed to get token|not reachable|actively refused|unreachable network|response timed out|read fragment|decode mdat|decode moof|decode validation/i.test(msg)) return "network";
   if (RE_PREVIEW.test(msg) && RE_REGION.test(msg)) return "region";
   if (RE_REGION.test(msg)) return "region";
@@ -32062,7 +32069,7 @@ function specFromTrack(track, base) {
     filename: filename || title
   };
 }
-var CODEC, EXT_OF_FORMAT, RE_REGION, RE_ENTITLE, RE_PREVIEW, RETRYABLE_NET, sleepMs, retryBackoffMs, positiveIntEnv, Semaphore, pipelineSlots, ctBase, CT_FORMAT, SEG_TRIES, rangeEnd, APPLE_NATIVE_LOCAL_CONCURRENCY, appleNativeSlots, ACCOUNT_ROTATION, STREAMABLE_IN, artCache, ART_TTL, ARTWORK_MAX_BYTES, LOSSLESS_RECIPE, LOSSY_EXT, LOSSY_CODEC2, progressMap, PROGRESS_TTL, sweepCounter, remoteProgressAt, JOB_TTL, jobs, STAGED_TTL_MS;
+var CODEC, EXT_OF_FORMAT, RE_REGION, RE_ENTITLE, RE_PREVIEW, RE_REGION_STRONG, RETRYABLE_NET, sleepMs, retryBackoffMs, positiveIntEnv, Semaphore, pipelineSlots, ctBase, CT_FORMAT, SEG_TRIES, rangeEnd, APPLE_NATIVE_LOCAL_CONCURRENCY, appleNativeSlots, ACCOUNT_ROTATION, STREAMABLE_IN, artCache, ART_TTL, ARTWORK_MAX_BYTES, LOSSLESS_RECIPE, LOSSY_EXT, LOSSY_CODEC2, progressMap, PROGRESS_TTL, sweepCounter, remoteProgressAt, JOB_TTL, jobs, STAGED_TTL_MS;
 var init_server_download = __esm({
   async "lib/server-download.ts"() {
     "use strict";
@@ -32112,6 +32119,7 @@ var init_server_download = __esm({
     RE_REGION = /region.?lock|storefront|not available in|geo.?loc|geo.?block|WrongGeolocation|market.?restrict|restrictions?|no stream URL|did not return a track token|not streamable|unavailable|Cannot get alternative|no playable stream|no usable.*stream/i;
     RE_ENTITLE = /eligible|entitle|premium.?required|subscription|tier|license|expired|session|access token|no usable|unauthor|401|403|token|credential|BadCredentials|not connected/i;
     RE_PREVIEW = /preview|sample/i;
+    RE_REGION_STRONG = /region.?lock|storefront|not available in|geo.?loc|geo.?block|WrongGeolocation|market.?restr/i;
     RETRYABLE_NET = /ECONNRESET|ECONNABORTED|ETIMEDOUT|ECONNREFUSED|EHOSTUNREACH|EPIPE|ENETRESET|ENETUNREACH|ENOTFOUND|EAI_AGAIN|socket|terminated|fetch failed|network/i;
     sleepMs = (ms) => new Promise((r2) => setTimeout(r2, ms));
     retryBackoffMs = (attempt, base = 1e3, cap = 15e3) => Math.min(cap, base * 2 ** Math.max(0, attempt - 1)) + Math.floor(Math.random() * 250);
