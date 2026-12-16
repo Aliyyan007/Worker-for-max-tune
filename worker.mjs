@@ -233,7 +233,6 @@ var init_fleet_config = __esm({
       "SPOTIFY_SESSION_JSON",
       "APPLE_MEDIA_USER_TOKEN",
       "APPLE_STOREFRONT",
-      "APPLE_WRAPPER_URL",
       "AMAZON_MUSIC_TOKEN",
       "AMAZON_SESSION_JSON",
       "AMAZON_DEVICE_WVD_B64"
@@ -20357,6 +20356,84 @@ var init_download_cache = __esm({
   }
 });
 
+// lib/theme-options.ts
+function normalizeThemeValue(value) {
+  const wanted = String(value ?? "").trim().toLowerCase();
+  if (!wanted) return null;
+  return themeOptions.find((theme) => theme.value === wanted)?.value ?? null;
+}
+var themeGroups, themeOptions, themeClassValues, DEFAULT_THEME;
+var init_theme_options = __esm({
+  "lib/theme-options.ts"() {
+    "use strict";
+    themeGroups = [
+      {
+        group: "Base",
+        themes: [
+          {
+            value: "light",
+            label: "Light",
+            hex: "#000000"
+          },
+          {
+            value: "dark",
+            label: "Dark",
+            hex: "#FFFFFF"
+          },
+          {
+            value: "system",
+            label: "System",
+            hex: "auto"
+          }
+        ]
+      },
+      {
+        group: "Colored",
+        themes: [
+          {
+            value: "purple",
+            label: "Purple",
+            hex: "#8b5cf6"
+          },
+          {
+            value: "pink",
+            label: "Pink",
+            hex: "#ec4899"
+          },
+          {
+            value: "blue",
+            label: "Blue",
+            hex: "#3b82f6"
+          },
+          {
+            value: "green",
+            label: "Green",
+            hex: "#16a34a"
+          },
+          {
+            value: "red",
+            label: "Red",
+            hex: "#f43f5e"
+          },
+          {
+            value: "orange",
+            label: "Orange",
+            hex: "#f97316"
+          },
+          {
+            value: "yellow",
+            label: "Yellow",
+            hex: "#fbbf24"
+          }
+        ]
+      }
+    ];
+    themeOptions = themeGroups.flatMap((group) => group.themes);
+    themeClassValues = themeOptions.filter((theme) => theme.value !== "system").map((theme) => theme.value);
+    DEFAULT_THEME = "dark";
+  }
+});
+
 // lib/token-pool.ts
 import fs2 from "fs";
 import path from "path";
@@ -20435,7 +20512,12 @@ function getSetting(key) {
 function setSetting(key, value) {
   if (!SETTABLE_KEYS.has(key)) throw new Error(`unknown setting ${key}`);
   loadSettings();
-  const v = value.trim();
+  let v = value.trim();
+  if (key === "defaultTheme" && v) {
+    const normalized = normalizeThemeValue(v);
+    if (!normalized) throw new Error("defaultTheme must be one of the supported theme values");
+    v = normalized;
+  }
   if (v) settingsStore.values[key] = v;
   else delete settingsStore.values[key];
   try {
@@ -20599,6 +20681,7 @@ var FILE, store, saveTimer, lastPoolMirror, mask, SETTINGS_FILE, settingsStore, 
 var init_token_pool = __esm({
   "lib/token-pool.ts"() {
     "use strict";
+    init_theme_options();
     FILE = path.join(process.cwd(), "data", "token-pool.json");
     store = globalThis.__tokenPool ??= { state: {}, counters: {}, loaded: false };
     saveTimer = null;
@@ -20606,7 +20689,7 @@ var init_token_pool = __esm({
     mask = (t2) => t2.length <= 10 ? "\u2022".repeat(t2.length) : t2.slice(0, 6) + "\u2026" + t2.slice(-4);
     SETTINGS_FILE = path.join(process.cwd(), "data", "settings.json");
     settingsStore = globalThis.__serverSettings ??= { values: {}, loaded: false };
-    SETTABLE_KEYS = /* @__PURE__ */ new Set(["appleWrapperUrl", "tidalRefreshToken", "siteNote"]);
+    SETTABLE_KEYS = /* @__PURE__ */ new Set(["tidalRefreshToken", "siteNote", "defaultTheme"]);
     sharedSettingCache = /* @__PURE__ */ new Map();
     SHARED_SETTING_CACHE_MS = Math.max(1e3, Number(process.env.SHARED_SETTING_CACHE_MS ?? 6e4) || 6e4);
     admin = {
@@ -20633,8 +20716,8 @@ var init_token_pool = __esm({
           jobs: jobs2,
           poolStats,
           settings: {
-            appleWrapperUrl: getSetting("appleWrapperUrl") ?? null,
-            siteNote: getSetting("siteNote") ?? null
+            siteNote: getSetting("siteNote") ?? null,
+            defaultTheme: normalizeThemeValue(getSetting("defaultTheme")) ?? DEFAULT_THEME
           }
         };
       },
@@ -27715,7 +27798,6 @@ var init_audio_quality = __esm({
 var apple_wrapper_registry_exports = {};
 __export(apple_wrapper_registry_exports, {
   annotateWrapperLoad: () => annotateWrapperLoad,
-  configuredAppleWrapperUrls: () => configuredAppleWrapperUrls,
   listRegisteredWrappers: () => listRegisteredWrappers,
   tryAcquireWrapperLease: () => tryAcquireWrapperLease,
   wrapperFleetSnapshot: () => wrapperFleetSnapshot,
@@ -27726,16 +27808,6 @@ import crypto6 from "crypto";
 function wrapperLeaseMs() {
   return Math.max(6e4, Number(process.env.WRAPPER_LEASE_MS ?? 10 * 60 * 1e3) || 10 * 60 * 1e3);
 }
-function parseList(raw) {
-  const value = String(raw ?? "").trim();
-  if (!value) return [];
-  try {
-    const parsed = JSON.parse(value);
-    if (Array.isArray(parsed)) return parsed.map((v) => String(v).trim()).filter(Boolean);
-  } catch {
-  }
-  return value.split(",").map((v) => v.trim()).filter(Boolean);
-}
 function validWrapperUrl(url2) {
   try {
     const u2 = new URL(url2);
@@ -27743,21 +27815,6 @@ function validWrapperUrl(url2) {
   } catch {
     return false;
   }
-}
-function configuredAppleWrapperUrls(adminSetting) {
-  const values = [];
-  const admin2 = parseList(adminSetting);
-  if (admin2.length) values.push(...admin2);
-  else {
-    values.push(...parseList(process.env.APPLE_WRAPPER_URL));
-    values.push(...parseList(process.env.APPLE_WRAPPER_URLS));
-    for (let i2 = 1; i2 <= 16; i2++) {
-      values.push(...parseList(process.env[`APPLE_WRAPPER_URL_${i2}`]));
-      values.push(...parseList(process.env[`APPLE_DECRYPTOR_URL_${i2}`]));
-    }
-  }
-  if (!values.length && process.env.NODE_ENV !== "production") values.push("http://127.0.0.1:12340");
-  return [...new Set(values.map((u2) => u2.replace(/\/+$/, "")).filter(validWrapperUrl))];
 }
 async function listRegisteredWrappers(opts = {}) {
   if (!queueEnabled()) return [];
@@ -27885,11 +27942,10 @@ async function annotateWrapperLoad(wrappers) {
     })
   );
 }
-async function wrapperFleetSnapshot(staticUrls = configuredAppleWrapperUrls()) {
+async function wrapperFleetSnapshot() {
   const registered = await listRegisteredWrappers({ includeStale: true });
   const byUrl = /* @__PURE__ */ new Map();
-  for (const url2 of staticUrls) byUrl.set(url2, { url: url2, source: "static", regions: [], maxConcurrency: 1 });
-  for (const w of registered) byUrl.set(w.url, { ...w, source: byUrl.has(w.url) ? "static+registered" : "registered" });
+  for (const w of registered) byUrl.set(w.url, { ...w, source: "registered" });
   return Promise.all(
     [...byUrl.values()].map(async (w) => {
       const state = await wrapperLeaseState(w.url).catch(() => ({ activeLeases: 0, holders: [] }));
@@ -29575,58 +29631,37 @@ async function markAppleRenditionBad(adamId, quality) {
   }
 }
 async function downloadAppleNative(adamId, quality, tokens) {
-  const mediaToken = tokens.appleMediaToken || pickToken("apple") || process.env.APPLE_MEDIA_USER_TOKEN;
-  if (!mediaToken) throw new Error("Apple Music requires a media-user-token \u2014 configure one in the admin panel");
+  const configuredMediaToken = tokens.appleMediaToken || pickToken("apple") || void 0;
   const amdl = [path4.join(process.cwd(), "bin", "amdl.exe"), path4.join(process.cwd(), "bin", "amdl")].find((p) => fs5.existsSync(p));
   if (!amdl) throw new Error("bin/amdl[.exe] missing");
-  const allowUserWrapper = process.env.ALLOW_USER_APPLE_WRAPPER === "1" || process.env.NODE_ENV !== "production";
-  const staticWrapperUrls = configuredAppleWrapperUrls(getSetting("appleWrapperUrl"));
-  const userWrapperUrls = String(tokens.appleWrapper ?? "").split(",").map((u2) => u2.trim().replace(/\/+$/, "")).filter((u2) => /^https?:\/\//.test(u2));
-  const wrapperList = allowUserWrapper && userWrapperUrls.length ? userWrapperUrls : staticWrapperUrls;
-  const staticMaxConcurrency = Math.max(1, Math.min(8, Number(process.env.APPLE_WRAPPER_MAX_CONCURRENCY ?? 1) || 1));
-  const wrappers = (await Promise.all(
-    wrapperList.map(async (u2) => {
-      const endpoint = { url: u2, regions: [], maxConcurrency: staticMaxConcurrency, source: "static" };
-      try {
-        const probe2 = await fetchWrapperJson(endpoint, "/status", 2e4);
-        if (probe2.status >= 400) return null;
-        const regions = (probe2.json?.data?.regions ?? []).map((x) => String(x).toLowerCase());
-        return { ...endpoint, regions };
-      } catch {
-        return null;
-      }
-    })
-  )).filter((w) => !!w);
+  const wrappers = [];
   try {
     const { listRegisteredWrappers: listRegisteredWrappers2 } = await Promise.resolve().then(() => (init_apple_wrapper_registry(), apple_wrapper_registry_exports));
     const registered = await listRegisteredWrappers2();
-    const known = new Set(wrappers.map((w) => w.url));
-    for (const r2 of registered) {
-      const endpoint = {
-        url: r2.url,
-        regions: r2.regions,
-        authRequired: r2.authRequired,
-        tlsFingerprint: r2.tlsFingerprint,
-        maxConcurrency: r2.maxConcurrency ?? 1,
-        source: "registered"
-      };
-      if (known.has(r2.url)) {
-        const existing = wrappers.find((w) => w.url === r2.url);
-        if (existing) Object.assign(existing, endpoint, { source: "static+registered" });
-        continue;
-      }
-      try {
-        const probe2 = await fetchWrapperJson(endpoint, "/status", 15e3);
-        if (probe2.status >= 400) continue;
-        const regions = (probe2.json?.data?.regions ?? endpoint.regions ?? []).map((x) => String(x).toLowerCase());
-        wrappers.push({ ...endpoint, regions: regions.length ? regions : endpoint.regions });
-        known.add(r2.url);
-      } catch {
-      }
-    }
+    const probed = await Promise.all(
+      registered.map(async (r2) => {
+        const endpoint = {
+          url: r2.url,
+          regions: r2.regions,
+          authRequired: r2.authRequired,
+          tlsFingerprint: r2.tlsFingerprint,
+          maxConcurrency: r2.maxConcurrency ?? 1,
+          source: "registered"
+        };
+        try {
+          const probe2 = await fetchWrapperJson(endpoint, "/status", 15e3);
+          if (probe2.status >= 400) return null;
+          const regions = (probe2.json?.data?.regions ?? endpoint.regions ?? []).map((x) => String(x).toLowerCase());
+          return { ...endpoint, regions: regions.length ? regions : endpoint.regions };
+        } catch {
+          return null;
+        }
+      })
+    );
+    for (const w of probed) if (w) wrappers.push(w);
   } catch {
   }
-  if (!wrappers.length) throw new Error("Apple wrapper-lite is not reachable \u2014 start or register a decryptor first, then retry");
+  if (!wrappers.length) throw new Error("no Apple decryptor is reachable \u2014 register a decryptor service first, then retry");
   let busyUrls = /* @__PURE__ */ new Set();
   try {
     const { annotateWrapperLoad: annotateWrapperLoad2 } = await Promise.resolve().then(() => (init_apple_wrapper_registry(), apple_wrapper_registry_exports));
@@ -29638,6 +29673,22 @@ async function downloadAppleNative(adamId, quality, tokens) {
     const bb = busyUrls.has(b2.url) ? 1 : 0;
     return ab - bb || wrappers.indexOf(a2) - wrappers.indexOf(b2);
   });
+  let freshWrapperToken;
+  if (!configuredMediaToken) {
+    for (const w of byLoadOrder.slice(0, 2)) {
+      try {
+        const t2 = await fetchWrapperJson(w, "/token", 1e4);
+        const tok = t2.json?.data?.music_token;
+        if (typeof tok === "string" && tok.length > 40) {
+          freshWrapperToken = tok;
+          break;
+        }
+      } catch {
+      }
+    }
+  }
+  const mediaToken = configuredMediaToken || freshWrapperToken || process.env.APPLE_MEDIA_USER_TOKEN;
+  if (!mediaToken) throw new Error("Apple Music requires a media-user-token \u2014 configure one in the admin panel or register a decryptor");
   const probeWrapperFor = async (id) => {
     const results = await Promise.all(
       byLoadOrder.map(async (w) => {
@@ -31130,7 +31181,6 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
         r2 = await serializeAppleNative(
           () => downloadAppleNative(trackId, aQ, {
             appleMediaToken: spec.tokens?.appleMediaToken,
-            appleWrapper: spec.tokens?.appleWrapper,
             isrc: spec.isrc,
             title: spec.title,
             artist: spec.artist,
@@ -33843,22 +33893,7 @@ async function appleLaneInflightCap() {
   if (cached && Date.now() - cached.at < cacheMs) return cached.capacity;
   let capacity = 0;
   const registered = await listRegisteredWrappers().catch(() => []);
-  const registeredUrls = new Set(registered.map((w) => w.url));
   for (const wrapper of registered) capacity += Math.max(1, Math.min(8, Number(wrapper.maxConcurrency ?? 1) || 1));
-  const staticMax = Math.max(1, Math.min(8, Number(process.env.APPLE_WRAPPER_MAX_CONCURRENCY ?? 1) || 1));
-  const staticUrls = configuredAppleWrapperUrls(getSetting("appleWrapperUrl")).filter((url2) => !registeredUrls.has(url2));
-  const reachableStatic = await Promise.all(
-    staticUrls.map(async (url2) => {
-      try {
-        const probeTimeout = Math.max(750, Number(process.env.APPLE_CAPACITY_PROBE_TIMEOUT_MS ?? 2500) || 2500);
-        const probe = await fetchWrapperJson({ url: url2 }, "/status", probeTimeout);
-        return probe.status > 0 && probe.status < 400 ? url2 : null;
-      } catch {
-        return null;
-      }
-    })
-  );
-  for (const url2 of reachableStatic) if (url2) capacity += staticMax;
   let normalized = Math.max(1, Math.min(32, capacity || 1));
   const appleWorkers = await registeredWorkerCapacity("apple").catch(() => 0);
   if (appleWorkers > 0) normalized = Math.max(1, Math.min(normalized, appleWorkers));
@@ -33870,8 +33905,6 @@ var init_apple_capacity = __esm({
   "lib/apple-capacity.ts"() {
     "use strict";
     init_apple_wrapper_registry();
-    init_apple_wrapper_client();
-    init_token_pool();
     init_queue();
     cached = null;
     workerCapacityCached = null;
