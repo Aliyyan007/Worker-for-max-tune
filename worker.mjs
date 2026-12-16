@@ -29483,12 +29483,21 @@ async function hydrateSessionsFromRedis(force = false) {
   if (!force && Date.now() - sessionsHydratedAt < 3e4) return;
   sessionsHydratedAt = Date.now();
   try {
-    const { kvGet: kvGet2 } = await Promise.resolve().then(() => (init_queue(), queue_exports));
     const dir = path4.join(process.cwd(), "data");
+    const { kvGet: kvGet2, queueEnabled: queueEnabled2 } = await Promise.resolve().then(() => (init_queue(), queue_exports));
+    const redisAuthoritative = queueEnabled2();
     const writeIfChanged = async (name, key) => {
       const p = path4.join(dir, name);
       const v = await kvGet2(key);
-      if (!v) return;
+      if (!v) {
+        if (redisAuthoritative) {
+          try {
+            if (fs5.existsSync(p)) fs5.rmSync(p, { force: true });
+          } catch {
+          }
+        }
+        return;
+      }
       if (fs5.existsSync(p) && fs5.readFileSync(p, "utf-8") === v) return;
       fs5.mkdirSync(dir, { recursive: true });
       fs5.writeFileSync(p, v, { mode: 384 });
