@@ -29540,7 +29540,7 @@ async function streamSpotifyNative(trackId, quality, signal) {
       return await spotifyDaemon.requestStream(trackId, quality, signal);
     } catch (e2) {
       lastErr = e2;
-      if (/BadCredentials|no_credentials|premium_required|bad_track_id|not connected/i.test(e2?.message ?? "")) throw e2;
+      if (/BadCredentials|no_credentials|premium_required|drm_migrated|bad_track_id|not connected/i.test(e2?.message ?? "")) throw e2;
       if (attempt < SPOTIFY_ATTEMPTS) await sleep(1500 * attempt);
     }
   }
@@ -31206,7 +31206,7 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
         return { stream: r2.stream, format: "ogg", contentLength: r2.size || void 0, cleanup: r2.cleanup };
       } catch (e2) {
         lastErr = e2;
-        if (/premium_required/i.test(e2?.message ?? "")) throw e2;
+        if (/premium_required|drm_migrated/i.test(e2?.message ?? "")) throw e2;
       }
     }
     throw lastErr ?? new Error("spotify download failed");
