@@ -29422,6 +29422,118 @@ function spotifyCredFile() {
   }
   return found.sort((a2, b2) => fs5.statSync(b2).mtimeMs - fs5.statSync(a2).mtimeMs)[0] ?? null;
 }
+function spotiripBin() {
+  if (process.env.SPOTIRIP === "0" || process.env.SPOTIRIP_DISABLED) return null;
+  const envBin = process.env.SPOTIRIP_BIN?.trim();
+  if (envBin) return fs5.existsSync(envBin) ? envBin : null;
+  const name = process.platform === "win32" ? "spotirip-lossless.exe" : "spotirip-lossless";
+  for (const p of [path4.join(process.cwd(), "bin", name), path4.join("/app/bin", name)]) {
+    if (fs5.existsSync(p)) return p;
+  }
+  return null;
+}
+function deriveSpotiripCreds(sessionBlobJson) {
+  try {
+    const blob = JSON.parse(sessionBlobJson);
+    const username = typeof blob?.username === "string" ? blob.username : "";
+    const creds = typeof blob?.credentials === "string" ? blob.credentials : "";
+    if (!username || !creds) return null;
+    const deviceId = crypto9.createHash("sha256").update(`spotirip:${username}`).digest("hex").slice(0, 40);
+    return JSON.stringify({ username, data: creds, device_id: deviceId });
+  } catch {
+    return null;
+  }
+}
+function spotiripCredsFile() {
+  materializeSessions();
+  const p = path4.join(process.cwd(), "data", SPOTIRIP_CREDS_NAME);
+  if (fs5.existsSync(p)) return p;
+  const blob = spotifyCredFile();
+  if (!blob) return null;
+  const derived = deriveSpotiripCreds(fs5.readFileSync(blob, "utf-8"));
+  if (!derived) return null;
+  try {
+    fs5.mkdirSync(path4.dirname(p), { recursive: true });
+    const tmp = `${p}.tmp`;
+    fs5.writeFileSync(tmp, derived, { mode: 384 });
+    fs5.renameSync(tmp, p);
+    return p;
+  } catch {
+    return null;
+  }
+}
+function spotiripUsable() {
+  return spotiripBin() !== null && spotiripCredsFile() !== null;
+}
+async function downloadSpotifyViaSpotirip(trackId) {
+  const bin = spotiripBin();
+  if (!bin) throw new Error("spotirip_not_provisioned: bin/spotirip-lossless missing \u2014 run tools/provision-spotirip.mjs");
+  const creds = spotiripCredsFile();
+  if (!creds) throw new Error("no_credentials: no Spotify session available for the PlayPlay lane");
+  const outDir = fs5.mkdtempSync(path4.join(os.tmpdir(), "spotirip-"));
+  const cleanup = () => {
+    try {
+      fs5.rmSync(outDir, { recursive: true, force: true });
+    } catch {
+    }
+  };
+  let ffmpegDir = null;
+  try {
+    ffmpegDir = path4.dirname(ffmpegBin());
+  } catch {
+  }
+  const env = ffmpegDir ? { PATH: `${ffmpegDir}${path4.delimiter}${process.env.PATH ?? ""}` } : {};
+  const url2 = `https://open.spotify.com/track/${trackId}`;
+  const { out, err, code } = await withLibrespotLock(
+    () => runNativeToolFull(
+      bin,
+      [
+        "--credentials",
+        creds,
+        "-o",
+        outDir,
+        "--output-template",
+        "audio.{ext}",
+        "--audio-quality",
+        "best",
+        "--concurrent",
+        "1",
+        "--on-duplicate",
+        "replace",
+        url2
+      ],
+      env,
+      SPOTIRIP_TIMEOUT_MS
+    )
+  );
+  let produced = null;
+  try {
+    produced = fs5.readdirSync(outDir).find((f2) => /^audio\.(flac|ogg|mp4|m4a)$/i.test(f2)) ?? null;
+  } catch {
+  }
+  if (code !== 0 || !produced) {
+    cleanup();
+    const probe = `${err}
+${out}`.slice(-2400);
+    const tail = sanitizeToolLog(probe);
+    if (/dial tcp|no such host|lookup .* on |i\/o timeout|connection refused|connection reset|EOF|tls handshake|network is unreachable|temporary failure/i.test(probe)) {
+      throw new DownloadError("network", `spotify_transport: ${tail}`);
+    }
+    if (/rate.?limit|429|too many requests/i.test(probe)) {
+      throw new DownloadError("network", `spotify_rate_limited: Spotify is rate limiting this account \u2014 try again later. ${tail}`);
+    }
+    if (/refused the license|refused.*for this track|no supported audio format/i.test(probe)) {
+      throw new DownloadError("entitlement", `drm_license_refused: ${tail || "Spotify refused the PlayPlay license for every format"}`);
+    }
+    if (/login|credential|authenticat|unauthorized|bad credentials/i.test(probe)) {
+      throw new DownloadError("auth", `playplay_auth: ${tail || "Spotify rejected the PlayPlay session \u2014 reconnect"}`);
+    }
+    throw new Error(`spotirip failed (exit ${code ?? "?"}): ${tail || "no output"}`);
+  }
+  const file = path4.join(outDir, produced);
+  const ext = produced.split(".").pop().toLowerCase();
+  return { file, format: ext === "mp4" ? "m4a" : ext, size: fs5.statSync(file).size, cleanup };
+}
 function resolvePythonBin() {
   const envValue = process.env.NATIVE_PYTHON?.trim();
   const isBareName = (p) => !/[\\/]/.test(p) && !/^[a-zA-Z]:/.test(p);
@@ -29503,6 +29615,21 @@ async function hydrateSessionsFromRedis(force = false) {
       fs5.writeFileSync(p, v, { mode: 384 });
     };
     await writeIfChanged("spotify-redis.json", "session:spotify");
+    const playplayPath = path4.join(dir, SPOTIRIP_CREDS_NAME);
+    const playplayShared = await kvGet2("session:spotify-playplay");
+    const spotifyShared = playplayShared ? null : await kvGet2("session:spotify");
+    const playplayContent = playplayShared ?? (spotifyShared ? deriveSpotiripCreds(spotifyShared) : null);
+    if (playplayContent) {
+      if (!fs5.existsSync(playplayPath) || fs5.readFileSync(playplayPath, "utf-8") !== playplayContent) {
+        fs5.mkdirSync(dir, { recursive: true });
+        fs5.writeFileSync(playplayPath, playplayContent, { mode: 384 });
+      }
+    } else if (redisAuthoritative && fs5.existsSync(playplayPath)) {
+      try {
+        fs5.rmSync(playplayPath, { force: true });
+      } catch {
+      }
+    }
     const amazonPath = path4.join(dir, "amazon-session.json");
     const amazonShared = await kvGet2("session:amazon");
     if (amazonShared) {
@@ -29522,6 +29649,12 @@ async function hydrateSessionsFromRedis(force = false) {
     }
   } catch {
   }
+}
+function withLibrespotLock(fn) {
+  const prev = librespotQueue;
+  let release;
+  librespotQueue = new Promise((r2) => release = r2);
+  return prev.then(() => fn()).finally(() => release());
 }
 function ffmpegBin() {
   const bundled = ffmpegPath;
@@ -30297,7 +30430,7 @@ async function resolveAmazonStreams(asin, quality, tokens) {
     );
   }
 }
-var TIMEOUT_MS, AMDL_MAX_MEMORY_LIMIT_MB, sleep, PY_ENV, PY_BIN, sessionsMaterialized, sessionsHydratedAt, librespotQueue, DAEMON_IDLE_MS, SpotifyDaemon, spotifyDaemon, SPOTIFY_ATTEMPTS, devJwtCache, APPLE_BAD_RENDITION_TTL_S, appleBadRenditionMem, appleBadRenditionKey, AMAZON_GW, isAmazonIneligible;
+var TIMEOUT_MS, AMDL_MAX_MEMORY_LIMIT_MB, SPOTIRIP_CREDS_NAME, SPOTIRIP_TIMEOUT_MS, sleep, PY_ENV, PY_BIN, sessionsMaterialized, sessionsHydratedAt, librespotQueue, DAEMON_IDLE_MS, SpotifyDaemon, spotifyDaemon, SPOTIFY_ATTEMPTS, devJwtCache, APPLE_BAD_RENDITION_TTL_S, appleBadRenditionMem, appleBadRenditionKey, AMAZON_GW, isAmazonIneligible;
 var init_native_tools = __esm({
   "lib/platforms/native-tools.ts"() {
     "use strict";
@@ -30311,6 +30444,8 @@ var init_native_tools = __esm({
     init_types();
     TIMEOUT_MS = 6e5;
     AMDL_MAX_MEMORY_LIMIT_MB = Math.max(1, Number(process.env.AMDL_MAX_MEMORY_LIMIT_MB ?? 1) || 1);
+    SPOTIRIP_CREDS_NAME = "playplay-creds.json";
+    SPOTIRIP_TIMEOUT_MS = Math.max(3e4, Number(process.env.SPOTIRIP_TIMEOUT_MS ?? 15e4) || 15e4);
     sleep = (ms) => new Promise((r2) => setTimeout(r2, ms));
     PY_ENV = { PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: "python" };
     PY_BIN = resolvePythonBin();
@@ -30697,7 +30832,7 @@ function noteAccountEvidence(platform, token, meta) {
   const merged = { ...prior, ...meta, at: Date.now() };
   runtimeEvidence.set(key, merged);
   if (!queueEnabled()) return;
-  const unchanged = prior && prior.region === merged.region && prior.tier === merged.tier && prior.fullAudio === merged.fullAudio && prior.invalid === merged.invalid && Date.now() - Number(prior.at ?? 0) < 10 * 60 * 1e3;
+  const unchanged = prior && prior.region === merged.region && prior.tier === merged.tier && prior.fullAudio === merged.fullAudio && prior.playPlay === merged.playPlay && prior.invalid === merged.invalid && Date.now() - Number(prior.at ?? 0) < 10 * 60 * 1e3;
   if (unchanged) return;
   void kvSet(redisKey(platform, token), JSON.stringify(merged)).catch(() => {
   });
@@ -31227,6 +31362,28 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
       await hydrateAccountEvidence([{ platform: "spotify", token: SPOTIFY_VIRTUAL_ACCOUNT }]).catch(() => {
       });
     }
+    let playPlayErr = null;
+    const ppEvidence = getAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT);
+    const ppBlocked = ppEvidence?.playPlay === "blocked" && Date.now() - Number(ppEvidence.playPlayAt ?? ppEvidence.at ?? 0) < 6 * 60 * 60 * 1e3;
+    if (spotiripUsable() && !ppBlocked) {
+      try {
+        const r2 = await downloadSpotifyViaSpotirip(trackId);
+        if (ppEvidence?.playPlay !== "capable") {
+          noteAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT, { playPlay: "capable", playPlayAt: Date.now() });
+        }
+        return {
+          stream: fs7.createReadStream(r2.file),
+          format: r2.format,
+          contentLength: r2.size || void 0,
+          cleanup: r2.cleanup
+        };
+      } catch (e2) {
+        playPlayErr = e2;
+        if (/drm_license_refused/i.test(e2?.message ?? "")) {
+          noteAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT, { playPlay: "blocked", playPlayAt: Date.now() });
+        }
+      }
+    }
     const spotifyEvidence = getAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT);
     if (spotifyEvidence?.fullAudio === "blocked" && Date.now() - Number(spotifyEvidence.at ?? 0) < 24 * 60 * 60 * 1e3) {
       throw new DownloadError("entitlement", "drm_migrated: Spotify refuses audio keys to this account server-side (PlayPlay DRM migration) \u2014 full audio is unavailable for the connected account");
@@ -31246,7 +31403,8 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
         if (/premium_required|drm_migrated/i.test(e2?.message ?? "")) throw e2;
       }
     }
-    throw lastErr ?? new Error("spotify download failed");
+    if (lastErr && playPlayErr instanceof DownloadError && !(lastErr instanceof DownloadError)) throw playPlayErr;
+    throw lastErr ?? playPlayErr ?? new Error("spotify download failed");
   }
   if (source === "apple-preview") {
     const url2 = await itunesPreview(trackId);

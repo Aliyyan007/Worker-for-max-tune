@@ -15,7 +15,10 @@ RUN npm install --omit=dev
 # support the static binary; amdl + the pinned venv come from the provision
 # script (same one the main deployment uses — behavior cannot drift).
 COPY tools ./tools
+# gcompat + libstdc++ let the CGo-linked spotirip binary run on musl — without
+# them it cannot even start (the provision smoke test catches and warns).
 RUN apk add --no-cache bash curl python3 py3-pip libogg libvorbis opus opusfile \
+        gcompat libstdc++ \
     && bash tools/provision-worker.sh \
     # ffmpeg-static's postinstall occasionally misses the binary download on
     # slim CI networks — retry it once rather than failing the whole image.
