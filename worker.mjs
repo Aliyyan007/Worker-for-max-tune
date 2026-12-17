@@ -29432,6 +29432,19 @@ function spotiripBin() {
   }
   return null;
 }
+function spotiripInvocation(bin) {
+  if (process.platform === "linux") {
+    for (const base of [path4.join(process.cwd(), "bin"), "/app/bin"]) {
+      const rt = path4.join(base, "spotirip-rt");
+      const libdir = path4.join(rt, "usr", "lib", "x86_64-linux-gnu");
+      const loader = path4.join(libdir, "ld-linux-x86-64.so.2");
+      if (fs5.existsSync(path4.join(rt, "READY")) && fs5.existsSync(loader)) {
+        return { cmd: loader, preArgs: ["--library-path", libdir, bin] };
+      }
+    }
+  }
+  return { cmd: bin, preArgs: [] };
+}
 function deriveSpotiripCreds(sessionBlobJson) {
   try {
     const blob = JSON.parse(sessionBlobJson);
@@ -29484,10 +29497,12 @@ async function downloadSpotifyViaSpotirip(trackId) {
   }
   const env = ffmpegDir ? { PATH: `${ffmpegDir}${path4.delimiter}${process.env.PATH ?? ""}` } : {};
   const url2 = `https://open.spotify.com/track/${trackId}`;
+  const invocation = spotiripInvocation(bin);
   const { out, err, code } = await withLibrespotLock(
     () => runNativeToolFull(
-      bin,
+      invocation.cmd,
       [
+        ...invocation.preArgs,
         "--credentials",
         creds,
         "-o",
