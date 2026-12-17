@@ -30702,6 +30702,31 @@ function noteAccountEvidence(platform, token, meta) {
   void kvSet(redisKey(platform, token), JSON.stringify(merged)).catch(() => {
   });
 }
+function getAccountEvidence(platform, token) {
+  return runtimeEvidence.get(memoryKey(platform, token));
+}
+async function hydrateAccountEvidence(refs) {
+  if (!queueEnabled()) return;
+  const unique = /* @__PURE__ */ new Map();
+  for (const ref of refs) {
+    if (ref.token) unique.set(`${ref.platform}:${ref.token}`, ref);
+  }
+  await Promise.all(
+    [...unique.values()].map(async (ref) => {
+      const raw = await kvGet(redisKey(ref.platform, ref.token)).catch(() => null);
+      if (!raw) return;
+      try {
+        const parsed = JSON.parse(raw);
+        if (!parsed || typeof parsed !== "object") return;
+        const key = memoryKey(ref.platform, ref.token);
+        const local = runtimeEvidence.get(key);
+        if (local?.at && parsed.at && local.at > parsed.at) return;
+        runtimeEvidence.set(key, { ...local ?? {}, ...parsed });
+      } catch {
+      }
+    })
+  );
+}
 var SPOTIFY_VIRTUAL_ACCOUNT, runtimeEvidence;
 var init_account_evidence = __esm({
   "lib/account-evidence.ts"() {
@@ -31197,6 +31222,15 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
     };
   }
   if (source === "spotify" || source === "spotify-native") {
+    if (!spotifyEvidenceHydrated) {
+      spotifyEvidenceHydrated = true;
+      await hydrateAccountEvidence([{ platform: "spotify", token: SPOTIFY_VIRTUAL_ACCOUNT }]).catch(() => {
+      });
+    }
+    const spotifyEvidence = getAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT);
+    if (spotifyEvidence?.fullAudio === "blocked" && Date.now() - Number(spotifyEvidence.at ?? 0) < 24 * 60 * 60 * 1e3) {
+      throw new DownloadError("entitlement", "drm_migrated: Spotify refuses audio keys to this account server-side (PlayPlay DRM migration) \u2014 full audio is unavailable for the connected account");
+    }
     const qMap = { "27": "very_high", "7": "very_high", "6": "high", "5": "normal" };
     const ladder = [qMap[quality] ?? "very_high", "high", "normal"];
     let lastErr = null;
@@ -31206,6 +31240,9 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
         return { stream: r2.stream, format: "ogg", contentLength: r2.size || void 0, cleanup: r2.cleanup };
       } catch (e2) {
         lastErr = e2;
+        if (/drm_migrated/i.test(e2?.message ?? "")) {
+          noteAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT, { fullAudio: "blocked" });
+        }
         if (/premium_required|drm_migrated/i.test(e2?.message ?? "")) throw e2;
       }
     }
@@ -32078,7 +32115,7 @@ function specFromTrack(track, base) {
     filename: filename || title
   };
 }
-var CODEC, EXT_OF_FORMAT, RE_REGION, RE_ENTITLE, RE_PREVIEW, RE_REGION_STRONG, RETRYABLE_NET, sleepMs, retryBackoffMs, positiveIntEnv, Semaphore, pipelineSlots, ctBase, CT_FORMAT, SEG_TRIES, rangeEnd, APPLE_NATIVE_LOCAL_CONCURRENCY, appleNativeSlots, ACCOUNT_ROTATION, STREAMABLE_IN, artCache, ART_TTL, ARTWORK_MAX_BYTES, LOSSLESS_RECIPE, LOSSY_EXT, LOSSY_CODEC2, progressMap, PROGRESS_TTL, sweepCounter, remoteProgressAt, JOB_TTL, jobs, STAGED_TTL_MS;
+var CODEC, EXT_OF_FORMAT, RE_REGION, RE_ENTITLE, RE_PREVIEW, RE_REGION_STRONG, RETRYABLE_NET, sleepMs, retryBackoffMs, positiveIntEnv, spotifyEvidenceHydrated, Semaphore, pipelineSlots, ctBase, CT_FORMAT, SEG_TRIES, rangeEnd, APPLE_NATIVE_LOCAL_CONCURRENCY, appleNativeSlots, ACCOUNT_ROTATION, STREAMABLE_IN, artCache, ART_TTL, ARTWORK_MAX_BYTES, LOSSLESS_RECIPE, LOSSY_EXT, LOSSY_CODEC2, progressMap, PROGRESS_TTL, sweepCounter, remoteProgressAt, JOB_TTL, jobs, STAGED_TTL_MS;
 var init_server_download = __esm({
   async "lib/server-download.ts"() {
     "use strict";
@@ -32133,6 +32170,7 @@ var init_server_download = __esm({
     sleepMs = (ms) => new Promise((r2) => setTimeout(r2, ms));
     retryBackoffMs = (attempt, base = 1e3, cap = 15e3) => Math.min(cap, base * 2 ** Math.max(0, attempt - 1)) + Math.floor(Math.random() * 250);
     positiveIntEnv = (name, fallback) => Math.max(1, Number(process.env[name] ?? fallback) || fallback);
+    spotifyEvidenceHydrated = false;
     Semaphore = class {
       constructor(max) {
         this.max = max;
