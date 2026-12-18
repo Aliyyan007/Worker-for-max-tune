@@ -231,6 +231,8 @@ var init_fleet_config = __esm({
       "SPOTIFY_CLIENT_ID",
       "SPOTIFY_CLIENT_SECRET",
       "SPOTIFY_SESSION_JSON",
+      "SPOTIFY_WEB_SESSION_JSON",
+      "SPOTIFY_DEVICE_WVD_B64",
       "APPLE_MEDIA_USER_TOKEN",
       "APPLE_STOREFRONT",
       "AMAZON_MUSIC_TOKEN",
@@ -10330,11 +10332,11 @@ var require_mime_types = __commonJS({
       }
       return exts[0];
     }
-    function lookup(path9) {
-      if (!path9 || typeof path9 !== "string") {
+    function lookup(path10) {
+      if (!path10 || typeof path10 !== "string") {
         return false;
       }
-      var extension2 = extname("x." + path9).toLowerCase().substr(1);
+      var extension2 = extname("x." + path10).toLowerCase().substr(1);
       if (!extension2) {
         return false;
       }
@@ -11362,13 +11364,13 @@ var require_form_data = __commonJS({
     "use strict";
     var CombinedStream = require_combined_stream();
     var util4 = __require("util");
-    var path9 = __require("path");
+    var path10 = __require("path");
     var http6 = __require("http");
     var https5 = __require("https");
     var parseUrl2 = __require("url").parse;
-    var fs12 = __require("fs");
+    var fs13 = __require("fs");
     var Stream = __require("stream").Stream;
-    var crypto14 = __require("crypto");
+    var crypto15 = __require("crypto");
     var mime = require_mime_types();
     var asynckit = require_asynckit();
     var setToStringTag = require_es_set_tostringtag();
@@ -11436,7 +11438,7 @@ var require_form_data = __commonJS({
         if (value.end != void 0 && value.end != Infinity && value.start != void 0) {
           callback(null, value.end + 1 - (value.start ? value.start : 0));
         } else {
-          fs12.stat(value.path, function(err, stat) {
+          fs13.stat(value.path, function(err, stat) {
             if (err) {
               callback(err);
               return;
@@ -11493,11 +11495,11 @@ var require_form_data = __commonJS({
     FormData3.prototype._getContentDisposition = function(value, options) {
       var filename;
       if (typeof options.filepath === "string") {
-        filename = path9.normalize(options.filepath).replace(/\\/g, "/");
+        filename = path10.normalize(options.filepath).replace(/\\/g, "/");
       } else if (options.filename || value && (value.name || value.path)) {
-        filename = path9.basename(options.filename || value && (value.name || value.path));
+        filename = path10.basename(options.filename || value && (value.name || value.path));
       } else if (value && value.readable && hasOwn(value, "httpVersion")) {
-        filename = path9.basename(value.client._httpMessage.path || "");
+        filename = path10.basename(value.client._httpMessage.path || "");
       }
       if (filename) {
         return 'filename="' + escapeHeaderParam(filename) + '"';
@@ -11577,7 +11579,7 @@ var require_form_data = __commonJS({
       return Buffer.concat([dataBuffer, Buffer.from(this._lastBoundary())]);
     };
     FormData3.prototype._generateBoundary = function() {
-      this._boundary = "--------------------------" + crypto14.randomBytes(12).toString("hex");
+      this._boundary = "--------------------------" + crypto15.randomBytes(12).toString("hex");
     };
     FormData3.prototype.getLengthSync = function() {
       var knownLength = this._overheadLength + this._valueLength;
@@ -11710,9 +11712,9 @@ function isVisitable(thing) {
 function removeBrackets(key) {
   return utils_default.endsWith(key, "[]") ? key.slice(0, -2) : key;
 }
-function renderKey(path9, key, dots) {
-  if (!path9) return key;
-  return path9.concat(key).map(function each(token, i2) {
+function renderKey(path10, key, dots) {
+  if (!path10) return key;
+  return path10.concat(key).map(function each(token, i2) {
     token = removeBrackets(token);
     return !dots && i2 ? "[" + token + "]" : token;
   }).join(dots ? "." : "");
@@ -11790,13 +11792,13 @@ function toFormData(obj, formData, options) {
       return currentValue;
     });
   }
-  function defaultVisitor(value, key, path9) {
+  function defaultVisitor(value, key, path10) {
     let arr = value;
     if (utils_default.isReactNative(formData) && utils_default.isReactNativeBlob(value)) {
-      formData.append(renderKey(path9, key, dots), convertValue(value));
+      formData.append(renderKey(path10, key, dots), convertValue(value));
       return false;
     }
-    if (value && !path9 && typeof value === "object") {
+    if (value && !path10 && typeof value === "object") {
       if (utils_default.endsWith(key, "{}")) {
         key = metaTokens ? key : key.slice(0, -2);
         value = stringifyWithDepthLimit(value, 1);
@@ -11815,7 +11817,7 @@ function toFormData(obj, formData, options) {
     if (isVisitable(value)) {
       return true;
     }
-    formData.append(renderKey(path9, key, dots), convertValue(value));
+    formData.append(renderKey(path10, key, dots), convertValue(value));
     return false;
   }
   const exposedHelpers = Object.assign(predicates, {
@@ -11823,17 +11825,17 @@ function toFormData(obj, formData, options) {
     convertValue,
     isVisitable
   });
-  function build(value, path9, depth = 0) {
+  function build(value, path10, depth = 0) {
     if (utils_default.isUndefined(value)) return;
     throwIfMaxDepthExceeded(depth);
     if (stack.indexOf(value) !== -1) {
-      throw new Error("Circular reference detected in " + path9.join("."));
+      throw new Error("Circular reference detected in " + path10.join("."));
     }
     stack.push(value);
     utils_default.forEach(value, function each(el, key) {
-      const result = !(utils_default.isUndefined(el) || el === null) && visitor.call(formData, el, utils_default.isString(key) ? key.trim() : key, path9, exposedHelpers);
+      const result = !(utils_default.isUndefined(el) || el === null) && visitor.call(formData, el, utils_default.isString(key) ? key.trim() : key, path10, exposedHelpers);
       if (result === true) {
-        build(el, path9 ? path9.concat(key) : [key], depth + 1);
+        build(el, path10 ? path10.concat(key) : [key], depth + 1);
       }
     });
     stack.pop();
@@ -12192,7 +12194,7 @@ var init_platform = __esm({
 // node_modules/axios/lib/helpers/toURLEncodedForm.js
 function toURLEncodedForm(data, options) {
   return toFormData_default(data, new platform_default.classes.URLSearchParams(), {
-    visitor: function(value, key, path9, helpers) {
+    visitor: function(value, key, path10, helpers) {
       if (platform_default.isNode && utils_default.isBuffer(value)) {
         this.append(key, value.toString("base64"));
         return false;
@@ -12221,14 +12223,14 @@ function throwIfDepthExceeded(index) {
   }
 }
 function parsePropPath(name) {
-  const path9 = [];
+  const path10 = [];
   const pattern = /[^.[\]]+|\[([^.[\]]*)]/g;
   let match;
   while ((match = pattern.exec(name)) !== null) {
-    throwIfDepthExceeded(path9.length);
-    path9.push(match[0] === "[]" ? "" : match[1] || match[0]);
+    throwIfDepthExceeded(path10.length);
+    path10.push(match[0] === "[]" ? "" : match[1] || match[0]);
   }
-  return path9;
+  return path10;
 }
 function arrayToObject(arr) {
   const obj = {};
@@ -12261,12 +12263,12 @@ function normalizeArrays(obj) {
   return obj;
 }
 function formDataToJSON(formData) {
-  function buildPath(path9, value, target, index) {
+  function buildPath(path10, value, target, index) {
     throwIfDepthExceeded(index);
-    let name = path9[index++];
+    let name = path10[index++];
     if (name === "__proto__") return true;
     const isNumericKey = Number.isFinite(+name);
-    const isLast = index >= path9.length;
+    const isLast = index >= path10.length;
     name = !name && utils_default.isArray(target) ? target.length : name;
     if (isLast) {
       if (utils_default.hasOwnProp(target, name)) {
@@ -12280,7 +12282,7 @@ function formDataToJSON(formData) {
     if (!utils_default.hasOwnProp(target, name) || !utils_default.isObject(target[name])) {
       target[name] = [];
     }
-    const result = buildPath(path9, value, target[name], index);
+    const result = buildPath(path10, value, target[name], index);
     if (result && utils_default.isArray(target[name])) {
       target[name] = arrayToObject(target[name]);
     }
@@ -16287,9 +16289,9 @@ var init_http = __esm({
           auth = urlUsername + ":" + urlPassword;
         }
         auth && headers2.delete("authorization");
-        let path9;
+        let path10;
         try {
-          path9 = buildURL(
+          path10 = buildURL(
             parsed.pathname + parsed.search,
             own2("params"),
             own2("paramsSerializer")
@@ -16311,7 +16313,7 @@ var init_http = __esm({
           http2Options = Object.assign(/* @__PURE__ */ Object.create(null), http2Options, { lookup });
         }
         const options = Object.assign(/* @__PURE__ */ Object.create(null), {
-          path: path9,
+          path: path10,
           method,
           headers: toByteStringHeaderObject(headers2),
           agents: { http: httpAgent, https: httpsAgent },
@@ -16776,14 +16778,14 @@ var init_cookies = __esm({
     cookies_default = platform_default.hasStandardBrowserEnv ? (
       // Standard browser envs support document.cookie
       {
-        write(name, value, expires, path9, domain, secure, sameSite) {
+        write(name, value, expires, path10, domain, secure, sameSite) {
           if (typeof document === "undefined") return;
           const cookie = [`${name}=${encodeURIComponent(value)}`];
           if (utils_default.isNumber(expires)) {
             cookie.push(`expires=${new Date(expires).toUTCString()}`);
           }
-          if (utils_default.isString(path9)) {
-            cookie.push(`path=${path9}`);
+          if (utils_default.isString(path10)) {
+            cookie.push(`path=${path10}`);
           }
           if (utils_default.isString(domain)) {
             cookie.push(`domain=${domain}`);
@@ -17671,12 +17673,12 @@ function createMultipartBody(form, Blob2, limit, limitError, boundary) {
     if (utils_default.isFunction(platform_default.generateString)) {
       boundary = "axios-" + platform_default.generateString(36, "0123456789abcdef");
     } else {
-      const crypto14 = utils_default.global.crypto;
-      if (!crypto14 || !utils_default.isFunction(crypto14.getRandomValues)) {
+      const crypto15 = utils_default.global.crypto;
+      if (!crypto15 || !utils_default.isFunction(crypto15.getRandomValues)) {
         throw new AxiosError_default("Random byte generation is not supported", AxiosError_default.ERR_NOT_SUPPORT);
       }
       const random = new Uint8Array(18);
-      crypto14.getRandomValues(random);
+      crypto15.getRandomValues(random);
       boundary = "axios-" + Array.from(random, (value) => ("0" + value.toString(16)).slice(-2)).join("");
     }
   }
@@ -19253,8 +19255,8 @@ async function commandOnce(endpoint, args, transport) {
     headers2["Content-Type"] = "application/json";
     res = await fetch(endpoint.url, { method: "POST", headers: headers2, body: JSON.stringify(args.map(String)) });
   } else {
-    const path9 = args.map((a2) => encodeURIComponent(String(a2))).join("/");
-    res = await fetch(`${endpoint.url}/${path9}`, { headers: headers2 });
+    const path10 = args.map((a2) => encodeURIComponent(String(a2))).join("/");
+    res = await fetch(`${endpoint.url}/${path10}`, { headers: headers2 });
   }
   const text = await res.text();
   let data = null;
@@ -28013,18 +28015,18 @@ function wrapperNeedsProxy(endpoint) {
   return !!wrapperAccessKey() && endpoint.authRequired !== false;
 }
 function requestPath(target, raw) {
-  let path9 = raw || "/";
-  if (/^https?:\/\//i.test(path9)) {
+  let path10 = raw || "/";
+  if (/^https?:\/\//i.test(path10)) {
     try {
-      const u2 = new URL(path9);
-      path9 = `${u2.pathname}${u2.search}`;
+      const u2 = new URL(path10);
+      path10 = `${u2.pathname}${u2.search}`;
     } catch {
-      path9 = "/";
+      path10 = "/";
     }
   }
-  if (!path9.startsWith("/")) path9 = `/${path9}`;
+  if (!path10.startsWith("/")) path10 = `/${path10}`;
   const prefix = target.pathname === "/" ? "" : target.pathname.replace(/\/+$/, "");
-  return `${prefix}${path9}`;
+  return `${prefix}${path10}`;
 }
 function filteredRequestHeaders(req, target, key) {
   const out = {};
@@ -28126,10 +28128,10 @@ async function openWrapperProxy(endpoint) {
     }
   };
 }
-async function fetchWrapperJson(endpoint, path9, timeoutMs = 15e3) {
+async function fetchWrapperJson(endpoint, path10, timeoutMs = 15e3) {
   const key = wrapperAccessKey();
   const perform = async (base, headers2) => {
-    const res = await fetch(`${cleanUrl(base)}${path9}`, {
+    const res = await fetch(`${cleanUrl(base)}${path10}`, {
       headers: headers2,
       cache: "no-store",
       signal: AbortSignal.timeout(timeoutMs)
@@ -28475,6 +28477,123 @@ return removed
   }
 });
 
+// lib/spotirip-client-meta.ts
+import fs4 from "fs";
+import path3 from "path";
+import crypto8 from "crypto";
+function spotiripOverridePath(root) {
+  return path3.join(root, "data", OVERRIDE_NAME);
+}
+function readSpotiripOverride(root) {
+  try {
+    const raw = fs4.readFileSync(spotiripOverridePath(root), "utf8");
+    const meta = normalizeClientMeta(JSON.parse(raw));
+    return meta;
+  } catch {
+    return null;
+  }
+}
+function normalizeClientMeta(v) {
+  const o2 = v;
+  const meta = {
+    client_version: String(o2.client_version ?? ""),
+    app_version: String(o2.app_version ?? ""),
+    playplay_version: Number(o2.playplay_version),
+    token: String(o2.token ?? "").toLowerCase()
+  };
+  if (!/^\d+\.\d+\.\d+(\.\d+)?/.test(meta.client_version)) throw new Error("client_version must look like 1.3.8.620");
+  if (!/^\d+$/.test(meta.app_version)) throw new Error("app_version must be numeric like 130800620");
+  if (!Number.isInteger(meta.playplay_version) || meta.playplay_version < 0) throw new Error("playplay_version must be a small integer");
+  if (!/^[0-9a-f]{32}$/.test(meta.token)) throw new Error("token must be 32 lowercase hex chars (16 bytes)");
+  return meta;
+}
+function renderClientJson(meta, targetLen) {
+  const body = `{
+  "client_version": "${meta.client_version}",
+  "app_version": "${meta.app_version}",
+  "playplay_version": ${meta.playplay_version},
+  "token": "${meta.token}"
+}`;
+  const pad = targetLen - body.length;
+  if (pad < 0) {
+    throw new Error(`override is ${-pad} bytes too long for the embedded client.json slot \u2014 cannot apply`);
+  }
+  return Buffer.from(body.slice(0, -1) + " ".repeat(pad) + "}", "latin1");
+}
+function findEmbeddedClientJson(buf) {
+  const needle = Buffer.from('"client_version"', "latin1");
+  const idx = buf.indexOf(needle);
+  if (idx < 0) return null;
+  let start = -1;
+  for (let i2 = idx - 1; i2 >= Math.max(0, idx - 64); i2--) {
+    if (buf[i2] === 123) {
+      start = i2;
+      break;
+    }
+    if (buf[i2] === 34 || buf[i2] > 126) break;
+  }
+  if (start < 0) return null;
+  let depth = 0;
+  for (let i2 = start; i2 < Math.min(buf.length, start + 4096); i2++) {
+    const c2 = buf[i2];
+    if (c2 === 123) depth++;
+    else if (c2 === 125) {
+      depth--;
+      if (depth === 0) {
+        return { start, end: i2 };
+      }
+    }
+  }
+  return null;
+}
+function applySpotiripClientOverride(root, binPath) {
+  const meta = readSpotiripOverride(root);
+  if (!meta) return "absent";
+  const st = fs4.statSync(binPath);
+  const appliedPath = path3.join(root, "data", APPLIED_NAME);
+  const metaHash = crypto8.createHash("sha256").update(JSON.stringify(meta)).digest("hex");
+  try {
+    const applied = JSON.parse(fs4.readFileSync(appliedPath, "utf8"));
+    if (applied.metaHash === metaHash && applied.size === st.size && applied.mtimeMs === st.mtimeMs) {
+      return "unchanged";
+    }
+  } catch {
+  }
+  const buf = fs4.readFileSync(binPath);
+  const span = findEmbeddedClientJson(buf);
+  if (!span) throw new Error("embedded client.json not found in the SpotiRip binary \u2014 override impossible");
+  const current = buf.subarray(span.start, span.end + 1).toString("latin1");
+  const currentMeta = normalizeClientMeta(JSON.parse(current));
+  if (JSON.stringify(currentMeta) === JSON.stringify(meta)) {
+    fs4.writeFileSync(appliedPath, JSON.stringify({ metaHash, size: st.size, mtimeMs: st.mtimeMs }));
+    return "unchanged";
+  }
+  const replacement = renderClientJson(meta, span.end + 1 - span.start);
+  const tmpPath = `${binPath}.ppatch`;
+  replacement.copy(buf, span.start);
+  fs4.writeFileSync(tmpPath, buf);
+  const deadline = Date.now() + 15e3;
+  for (; ; ) {
+    try {
+      fs4.renameSync(tmpPath, binPath);
+      break;
+    } catch (e2) {
+      if (Date.now() > deadline) throw e2;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 250);
+    }
+  }
+  fs4.writeFileSync(appliedPath, JSON.stringify({ metaHash, size: st.size, mtimeMs: fs4.statSync(binPath).mtimeMs }));
+  return "applied";
+}
+var OVERRIDE_NAME, APPLIED_NAME;
+var init_spotirip_client_meta = __esm({
+  "lib/spotirip-client-meta.ts"() {
+    "use strict";
+    OVERRIDE_NAME = "playplay-client.json";
+    APPLIED_NAME = "playplay-client-applied.json";
+  }
+});
+
 // lib/platforms/amazon.ts
 var amazon_exports = {};
 __export(amazon_exports, {
@@ -28484,9 +28603,9 @@ __export(amazon_exports, {
   default: () => amazon_default,
   refreshAmazonToken: () => refreshAmazonToken
 });
-import crypto8 from "crypto";
-import fs4 from "fs";
-import path3 from "path";
+import crypto9 from "crypto";
+import fs5 from "fs";
+import path4 from "path";
 function amazonAxiosOpts() {
   const proxy = process.env.SOCKS5_PROXY;
   if (proxy) {
@@ -28553,13 +28672,13 @@ function storeToken(token, staleToken) {
   } catch {
   }
   try {
-    const envPath = path3.join(process.cwd(), ".env");
-    let c2 = fs4.existsSync(envPath) ? fs4.readFileSync(envPath, "utf-8") : "";
+    const envPath = path4.join(process.cwd(), ".env");
+    let c2 = fs5.existsSync(envPath) ? fs5.readFileSync(envPath, "utf-8") : "";
     if (/^AMAZON_MUSIC_TOKEN=/m.test(c2)) c2 = c2.replace(/^AMAZON_MUSIC_TOKEN=.*/m, `AMAZON_MUSIC_TOKEN=${token}`);
     else c2 = c2.trimEnd() + `
 AMAZON_MUSIC_TOKEN=${token}
 `;
-    fs4.writeFileSync(envPath, c2, { mode: 384 });
+    fs5.writeFileSync(envPath, c2, { mode: 384 });
   } catch {
   }
 }
@@ -28575,7 +28694,7 @@ async function refreshAmazonToken(staleToken) {
           return null;
         }
       };
-      let raw = usable(process.env.AMAZON_SESSION_JSON) ?? usable(fs4.existsSync(SESSION_FILE) ? fs4.readFileSync(SESSION_FILE, "utf-8") : null);
+      let raw = usable(process.env.AMAZON_SESSION_JSON) ?? usable(fs5.existsSync(SESSION_FILE) ? fs5.readFileSync(SESSION_FILE, "utf-8") : null);
       if (!raw) {
         try {
           const { kvGet: kvGet2 } = await Promise.resolve().then(() => (init_queue(), queue_exports));
@@ -28613,13 +28732,13 @@ async function ensureSessionExport(token) {
     if (session) {
       let existingFile = null;
       try {
-        existingFile = fs4.existsSync(SESSION_FILE) ? JSON.parse(fs4.readFileSync(SESSION_FILE, "utf-8")) : null;
+        existingFile = fs5.existsSync(SESSION_FILE) ? JSON.parse(fs5.readFileSync(SESSION_FILE, "utf-8")) : null;
       } catch {
       }
       const fileSession = existingFile && typeof existingFile === "object" ? { ...existingFile, ...session, website_cookies: session.website_cookies } : session;
       const serialized = JSON.stringify(fileSession, null, 2);
-      fs4.mkdirSync(path3.dirname(SESSION_FILE), { recursive: true });
-      fs4.writeFileSync(SESSION_FILE, serialized, { mode: 384 });
+      fs5.mkdirSync(path4.dirname(SESSION_FILE), { recursive: true });
+      fs5.writeFileSync(SESSION_FILE, serialized, { mode: 384 });
       void (async () => {
         const q = await Promise.resolve().then(() => (init_queue(), queue_exports));
         let outgoing = serialized;
@@ -28639,9 +28758,9 @@ async function ensureSessionExport(token) {
   } catch {
   }
 }
-async function gwGet(path9, params, token, retried = false) {
+async function gwGet(path10, params, token, retried = false) {
   try {
-    const res = await axios_default.get(`${GATEWAY}${path9}`, {
+    const res = await axios_default.get(`${GATEWAY}${path10}`, {
       params,
       headers: { Authorization: `Bearer ${token}` },
       timeout: 3e4
@@ -28654,7 +28773,7 @@ async function gwGet(path9, params, token, retried = false) {
     const detail = `${e2?.response?.data?.detail?.code ?? ""} ${e2?.response?.data?.detail?.message ?? ""}`;
     if ((status === 401 || status === 422 || status === 403) && !retried) {
       const fresh = await refreshAmazonToken(token);
-      if (fresh && fresh !== token) return gwGet(path9, params, fresh, true);
+      if (fresh && fresh !== token) return gwGet(path10, params, fresh, true);
     }
     if (status === 401 || status === 422 || /session_(expired|invalid)|token.*(expired|invalid)/i.test(detail)) {
       throw new Error("Amazon token expired \u2014 get a fresh session JWT at amz.dezalty.com");
@@ -28873,7 +28992,7 @@ async function amazonSearchAnon(query, limit) {
 }
 function amazonMobileSession() {
   try {
-    const raw = process.env.AMAZON_SESSION_JSON || (fs4.existsSync(SESSION_FILE) ? fs4.readFileSync(SESSION_FILE, "utf-8") : "");
+    const raw = process.env.AMAZON_SESSION_JSON || (fs5.existsSync(SESSION_FILE) ? fs5.readFileSync(SESSION_FILE, "utf-8") : "");
     if (!raw) return null;
     const s2 = JSON.parse(raw);
     return s2?.adp_token && s2?.device_private_key_pem && s2?.customer_id ? s2 : null;
@@ -28888,7 +29007,7 @@ ${rawPath}
 ${date}
 ${body}
 ${s2.adp_token}`;
-  const sig = crypto8.sign("sha256", Buffer.from(data), s2.device_private_key_pem).toString("base64");
+  const sig = crypto9.sign("sha256", Buffer.from(data), s2.device_private_key_pem).toString("base64");
   return {
     "x-adp-token": s2.adp_token,
     "x-adp-alg": "SHA256withRSA:1.0",
@@ -28905,7 +29024,7 @@ function amzMobileHeaders(s2, target, rawPath, rawBody) {
     "accept-charset": "utf-8",
     "content-type": "application/json; charset=UTF-8",
     "x-amz-target": target,
-    "X-Amz-Requestid": crypto8.randomUUID(),
+    "X-Amz-Requestid": crypto9.randomUUID(),
     ...amzSignedHeaders("POST", rawPath, rawBody, s2)
   };
 }
@@ -29133,7 +29252,7 @@ var init_amazon = __esm({
     GATEWAY = "https://amz.dezalty.com";
     cfg = null;
     candidateAmazonToken = (ctx) => ctx?.tokens.amazonToken || pickToken("amazon") || process.env.AMAZON_MUSIC_TOKEN || "";
-    SESSION_FILE = path3.join(process.cwd(), "data", "amazon-session.json");
+    SESSION_FILE = path4.join(process.cwd(), "data", "amazon-session.json");
     refreshing = null;
     sessionExportedFor = null;
     albumDetailCache = /* @__PURE__ */ new Map();
@@ -29341,9 +29460,9 @@ var init_amazon = __esm({
 // lib/platforms/native-tools.ts
 import { spawn as spawn3 } from "child_process";
 import { Readable as Readable2 } from "stream";
-import fs5 from "fs";
-import path4 from "path";
-import crypto9 from "crypto";
+import fs6 from "fs";
+import path5 from "path";
+import crypto10 from "crypto";
 import os from "os";
 import ffmpegPath from "ffmpeg-static";
 function sanitizeToolLog(s2) {
@@ -29356,13 +29475,13 @@ function runNativeTool(cmd2, args, env = {}, timeoutMs = TIMEOUT_MS) {
     let err = "";
     const kill = setTimeout(() => {
       proc.kill("SIGKILL");
-      reject(new Error(`${path4.basename(cmd2)} timed out after ${Math.round(timeoutMs / 1e3)}s`));
+      reject(new Error(`${path5.basename(cmd2)} timed out after ${Math.round(timeoutMs / 1e3)}s`));
     }, timeoutMs);
     proc.stdout.on("data", (d2) => out += d2.toString());
     proc.stderr.on("data", (d2) => err += d2.toString());
     proc.on("error", (e2) => {
       clearTimeout(kill);
-      reject(new Error(`${path4.basename(cmd2)} failed to start: ${e2.message}`));
+      reject(new Error(`${path5.basename(cmd2)} failed to start: ${e2.message}`));
     });
     proc.on("close", (code) => {
       clearTimeout(kill);
@@ -29391,54 +29510,54 @@ function runNativeToolFull(cmd2, args, env = {}, timeoutMs = TIMEOUT_MS, childRe
     proc.stderr.on("data", (d2) => err = capLog(err, d2));
     proc.on("error", (e2) => {
       clearTimeout(kill);
-      reject(new Error(`${path4.basename(cmd2)} failed to start: ${e2.message}`));
+      reject(new Error(`${path5.basename(cmd2)} failed to start: ${e2.message}`));
     });
     proc.on("close", (code) => {
       clearTimeout(kill);
       if (timedOut) err = `${err}
-${path4.basename(cmd2)} timed out after ${Math.round(timeoutMs / 1e3)}s`.trim();
+${path5.basename(cmd2)} timed out after ${Math.round(timeoutMs / 1e3)}s`.trim();
       resolve({ out, err, code });
     });
   });
 }
 function tmpOutPath(prefix, ext) {
-  return path4.join(os.tmpdir(), `${prefix}-${Date.now()}-${crypto9.randomBytes(4).toString("hex")}.${ext}`);
+  return path5.join(os.tmpdir(), `${prefix}-${Date.now()}-${crypto10.randomBytes(4).toString("hex")}.${ext}`);
 }
 function hasSpotifyNativeCreds() {
   return spotifyCredFile() !== null;
 }
 function spotifyCredFile() {
   materializeSessions();
-  const dirs = [path4.join(process.cwd(), "data"), path4.join(process.env.APPDATA ?? "", "Zotify")];
+  const dirs = [path5.join(process.cwd(), "data"), path5.join(process.env.APPDATA ?? "", "Zotify")];
   const found = [];
   for (const dir of dirs) {
     try {
-      for (const f2 of fs5.readdirSync(dir)) {
-        const full = path4.join(dir, f2);
+      for (const f2 of fs6.readdirSync(dir)) {
+        const full = path5.join(dir, f2);
         if (f2 === "credentials.json" || /^spotify-(?!oauth-|pkce-).*\.json$/.test(f2)) found.push(full);
       }
     } catch {
     }
   }
-  return found.sort((a2, b2) => fs5.statSync(b2).mtimeMs - fs5.statSync(a2).mtimeMs)[0] ?? null;
+  return found.sort((a2, b2) => fs6.statSync(b2).mtimeMs - fs6.statSync(a2).mtimeMs)[0] ?? null;
 }
 function spotiripBin() {
   if (process.env.SPOTIRIP === "0" || process.env.SPOTIRIP_DISABLED) return null;
   const envBin = process.env.SPOTIRIP_BIN?.trim();
-  if (envBin) return fs5.existsSync(envBin) ? envBin : null;
+  if (envBin) return fs6.existsSync(envBin) ? envBin : null;
   const name = process.platform === "win32" ? "spotirip-lossless.exe" : "spotirip-lossless";
-  for (const p of [path4.join(process.cwd(), "bin", name), path4.join("/app/bin", name)]) {
-    if (fs5.existsSync(p)) return p;
+  for (const p of [path5.join(process.cwd(), "bin", name), path5.join("/app/bin", name)]) {
+    if (fs6.existsSync(p)) return p;
   }
   return null;
 }
 function spotiripInvocation(bin) {
   if (process.platform === "linux") {
-    for (const base of [path4.join(process.cwd(), "bin"), "/app/bin"]) {
-      const rt = path4.join(base, "spotirip-rt");
-      const libdir = path4.join(rt, "usr", "lib", "x86_64-linux-gnu");
-      const loader = path4.join(libdir, "ld-linux-x86-64.so.2");
-      if (fs5.existsSync(path4.join(rt, "READY")) && fs5.existsSync(loader)) {
+    for (const base of [path5.join(process.cwd(), "bin"), "/app/bin"]) {
+      const rt = path5.join(base, "spotirip-rt");
+      const libdir = path5.join(rt, "usr", "lib", "x86_64-linux-gnu");
+      const loader = path5.join(libdir, "ld-linux-x86-64.so.2");
+      if (fs6.existsSync(path5.join(rt, "READY")) && fs6.existsSync(loader)) {
         return { cmd: loader, preArgs: ["--library-path", libdir, bin] };
       }
     }
@@ -29451,7 +29570,7 @@ function deriveSpotiripCreds(sessionBlobJson) {
     const username = typeof blob?.username === "string" ? blob.username : "";
     const creds = typeof blob?.credentials === "string" ? blob.credentials : "";
     if (!username || !creds) return null;
-    const deviceId = crypto9.createHash("sha256").update(`spotirip:${username}`).digest("hex").slice(0, 40);
+    const deviceId = crypto10.createHash("sha256").update(`spotirip:${username}`).digest("hex").slice(0, 40);
     return JSON.stringify({ username, data: creds, device_id: deviceId });
   } catch {
     return null;
@@ -29459,17 +29578,17 @@ function deriveSpotiripCreds(sessionBlobJson) {
 }
 function spotiripCredsFile() {
   materializeSessions();
-  const p = path4.join(process.cwd(), "data", SPOTIRIP_CREDS_NAME);
-  if (fs5.existsSync(p)) return p;
+  const p = path5.join(process.cwd(), "data", SPOTIRIP_CREDS_NAME);
+  if (fs6.existsSync(p)) return p;
   const blob = spotifyCredFile();
   if (!blob) return null;
-  const derived = deriveSpotiripCreds(fs5.readFileSync(blob, "utf-8"));
+  const derived = deriveSpotiripCreds(fs6.readFileSync(blob, "utf-8"));
   if (!derived) return null;
   try {
-    fs5.mkdirSync(path4.dirname(p), { recursive: true });
+    fs6.mkdirSync(path5.dirname(p), { recursive: true });
     const tmp = `${p}.tmp`;
-    fs5.writeFileSync(tmp, derived, { mode: 384 });
-    fs5.renameSync(tmp, p);
+    fs6.writeFileSync(tmp, derived, { mode: 384 });
+    fs6.renameSync(tmp, p);
     return p;
   } catch {
     return null;
@@ -29483,23 +29602,27 @@ async function downloadSpotifyViaSpotirip(trackId) {
   if (!bin) throw new Error("spotirip_not_provisioned: bin/spotirip-lossless missing \u2014 run tools/provision-spotirip.mjs");
   const creds = spotiripCredsFile();
   if (!creds) throw new Error("no_credentials: no Spotify session available for the PlayPlay lane");
-  const outDir = fs5.mkdtempSync(path4.join(os.tmpdir(), "spotirip-"));
+  const outDir = fs6.mkdtempSync(path5.join(os.tmpdir(), "spotirip-"));
   const cleanup = () => {
     try {
-      fs5.rmSync(outDir, { recursive: true, force: true });
+      fs6.rmSync(outDir, { recursive: true, force: true });
     } catch {
     }
   };
   let ffmpegDir = null;
   try {
-    ffmpegDir = path4.dirname(ffmpegBin());
+    ffmpegDir = path5.dirname(ffmpegBin());
   } catch {
   }
-  const env = ffmpegDir ? { PATH: `${ffmpegDir}${path4.delimiter}${process.env.PATH ?? ""}` } : {};
+  const env = ffmpegDir ? { PATH: `${ffmpegDir}${path5.delimiter}${process.env.PATH ?? ""}` } : {};
   const url2 = `https://open.spotify.com/track/${trackId}`;
   const invocation = spotiripInvocation(bin);
-  const { out, err, code } = await withLibrespotLock(
-    () => runNativeToolFull(
+  const { out, err, code } = await withLibrespotLock(() => {
+    const override = applySpotiripClientOverride(process.cwd(), bin);
+    if (override === "applied") {
+      console.log("[spotirip] applied client.json override from data/playplay-client.json");
+    }
+    return runNativeToolFull(
       invocation.cmd,
       [
         ...invocation.preArgs,
@@ -29519,11 +29642,11 @@ async function downloadSpotifyViaSpotirip(trackId) {
       ],
       env,
       SPOTIRIP_TIMEOUT_MS
-    )
-  );
+    );
+  });
   let produced = null;
   try {
-    produced = fs5.readdirSync(outDir).find((f2) => /^audio\.(flac|ogg|mp4|m4a)$/i.test(f2)) ?? null;
+    produced = fs6.readdirSync(outDir).find((f2) => /^audio\.(flac|ogg|mp4|m4a)$/i.test(f2)) ?? null;
   } catch {
   }
   if (code !== 0 || !produced) {
@@ -29545,9 +29668,87 @@ ${out}`.slice(-2400);
     }
     throw new Error(`spotirip failed (exit ${code ?? "?"}): ${tail || "no output"}`);
   }
-  const file = path4.join(outDir, produced);
+  const file = path5.join(outDir, produced);
   const ext = produced.split(".").pop().toLowerCase();
-  return { file, format: ext === "mp4" ? "m4a" : ext, size: fs5.statSync(file).size, cleanup };
+  return { file, format: ext === "mp4" ? "m4a" : ext, size: fs6.statSync(file).size, cleanup };
+}
+function spotifyWebSessionFile() {
+  materializeSessions();
+  const p = path5.join(process.cwd(), "data", "spdc-web-session.json");
+  try {
+    if (!fs6.existsSync(p)) return null;
+    const parsed = JSON.parse(fs6.readFileSync(p, "utf-8"));
+    return typeof parsed?.sp_dc === "string" && parsed.sp_dc.length > 16 ? p : null;
+  } catch {
+    return null;
+  }
+}
+function spotifyWebUsable() {
+  if (process.env.SPOTIFY_WV === "0" || process.env.SPOTIFY_WV_DISABLED) return false;
+  if (!spotifyWebSessionFile()) return false;
+  const wvd = path5.join(process.cwd(), "data", "spotify-device.wvd");
+  if (!fs6.existsSync(wvd)) return false;
+  return fs6.existsSync(path5.join(process.cwd(), "tools", "spotify-widevine.py"));
+}
+async function downloadSpotifyViaWebSession(trackId) {
+  let session = spotifyWebSessionFile();
+  if (!session) {
+    await hydrateSessionsFromRedis();
+    session = spotifyWebSessionFile();
+  }
+  if (!session) throw new Error("no_credentials: no Spotify web session \u2014 set SPOTIFY_WEB_SESSION_JSON or import session:spotify-web");
+  const outFile = tmpOutPath("spotify-wv", "m4a");
+  const cleanup = () => {
+    try {
+      fs6.rmSync(outFile, { force: true });
+    } catch {
+    }
+  };
+  let ffmpegDir = null;
+  try {
+    ffmpegDir = path5.dirname(ffmpegBin());
+  } catch {
+  }
+  const env = { ...PY_ENV };
+  if (ffmpegDir) env.PATH = `${ffmpegDir}${path5.delimiter}${process.env.PATH ?? ""}`;
+  const { out, err, code } = await withLibrespotLock(
+    () => runNativeToolFull(
+      PY_BIN,
+      [path5.join(process.cwd(), "tools", "spotify-widevine.py"), "--track", trackId, "--out", outFile],
+      env,
+      SPOTIFY_WV_TIMEOUT_MS
+    )
+  );
+  let produced = null;
+  try {
+    const lines = out.trim().split(/\r?\n/).filter(Boolean);
+    const parsed = JSON.parse(lines[lines.length - 1] ?? "");
+    if (parsed?.file && parsed?.size) produced = parsed;
+  } catch {
+  }
+  if (code !== 0 || !produced || !fs6.existsSync(outFile)) {
+    cleanup();
+    const probe = `${err}
+${out}`.slice(-2400);
+    const tail = sanitizeToolLog(probe);
+    if (/timed out after|dial tcp|no such host|name or service|i\/o timeout|connection refused|connection reset|EOF|tls handshake|network is unreachable|temporary failure|RemoteDisconnected/i.test(probe)) {
+      throw new DownloadError("network", `spotify_transport: ${tail}`);
+    }
+    if (/rate.?limit|429|too many requests/i.test(probe)) {
+      throw new DownloadError("network", `spotify_rate_limited: Spotify is rate limiting this account \u2014 try again later. ${tail}`);
+    }
+    if (/(api\/token|clienttoken): 4\d\d|no_credentials|web-session/i.test(probe)) {
+      throw new DownloadError("auth", `spotify_web_auth: ${tail || "Spotify web session expired \u2014 re-import session:spotify-web"}`);
+    }
+    if (/widevine-license: 4\d\d|premium formats require/i.test(probe)) {
+      throw new DownloadError("entitlement", `drm_license_refused: ${tail || "Spotify refused the license for this session class"}`);
+    }
+    if (/invalid audio/i.test(probe)) {
+      throw new DownloadError("auth", `spotify_web_auth: ${tail || "decoy keys served \u2014 the web session regressed"}`);
+    }
+    throw new Error(`spotify-widevine failed (exit ${code ?? "?"}): ${tail || "no output"}`);
+  }
+  return { file: outFile, format: "m4a", size: produced.size, cleanup };
 }
 function resolvePythonBin() {
   const envValue = process.env.NATIVE_PYTHON?.trim();
@@ -29556,7 +29757,7 @@ function resolvePythonBin() {
     if (!p) return false;
     if (isBareName(p)) return true;
     try {
-      return fs5.existsSync(p);
+      return fs6.existsSync(p);
     } catch {
       return false;
     }
@@ -29584,12 +29785,12 @@ function resolvePythonBin() {
 function materializeSessions() {
   if (sessionsMaterialized) return;
   sessionsMaterialized = true;
-  const dir = path4.join(process.cwd(), "data");
+  const dir = path5.join(process.cwd(), "data");
   const write = (name, content, b64 = false) => {
     if (!content) return;
     try {
-      fs5.mkdirSync(dir, { recursive: true });
-      fs5.writeFileSync(path4.join(dir, name), b64 ? Buffer.from(content, "base64") : content, { mode: 384 });
+      fs6.mkdirSync(dir, { recursive: true });
+      fs6.writeFileSync(path5.join(dir, name), b64 ? Buffer.from(content, "base64") : content, { mode: 384 });
     } catch {
     }
   };
@@ -29605,47 +29806,80 @@ function materializeSessions() {
   write("spotify-env-session.json", process.env.SPOTIFY_SESSION_JSON);
   write("amazon-session.json", validJson(process.env.AMAZON_SESSION_JSON));
   write("amazon-device.wvd", process.env.AMAZON_DEVICE_WVD_B64, true);
+  write("spdc-web-session.json", validJson(process.env.SPOTIFY_WEB_SESSION_JSON));
+  write("spotify-device.wvd", process.env.SPOTIFY_DEVICE_WVD_B64, true);
 }
 async function hydrateSessionsFromRedis(force = false) {
   if (!force && Date.now() - sessionsHydratedAt < 3e4) return;
   sessionsHydratedAt = Date.now();
   try {
-    const dir = path4.join(process.cwd(), "data");
+    const dir = path5.join(process.cwd(), "data");
     const { kvGet: kvGet2, queueEnabled: queueEnabled2 } = await Promise.resolve().then(() => (init_queue(), queue_exports));
     const redisAuthoritative = queueEnabled2();
     const writeIfChanged = async (name, key) => {
-      const p = path4.join(dir, name);
+      const p = path5.join(dir, name);
       const v = await kvGet2(key);
       if (!v) {
         if (redisAuthoritative) {
           try {
-            if (fs5.existsSync(p)) fs5.rmSync(p, { force: true });
+            if (fs6.existsSync(p)) fs6.rmSync(p, { force: true });
           } catch {
           }
         }
         return;
       }
-      if (fs5.existsSync(p) && fs5.readFileSync(p, "utf-8") === v) return;
-      fs5.mkdirSync(dir, { recursive: true });
-      fs5.writeFileSync(p, v, { mode: 384 });
+      if (fs6.existsSync(p) && fs6.readFileSync(p, "utf-8") === v) return;
+      fs6.mkdirSync(dir, { recursive: true });
+      fs6.writeFileSync(p, v, { mode: 384 });
     };
     await writeIfChanged("spotify-redis.json", "session:spotify");
-    const playplayPath = path4.join(dir, SPOTIRIP_CREDS_NAME);
+    const playplayPath = path5.join(dir, SPOTIRIP_CREDS_NAME);
     const playplayShared = await kvGet2("session:spotify-playplay");
     const spotifyShared = playplayShared ? null : await kvGet2("session:spotify");
     const playplayContent = playplayShared ?? (spotifyShared ? deriveSpotiripCreds(spotifyShared) : null);
     if (playplayContent) {
-      if (!fs5.existsSync(playplayPath) || fs5.readFileSync(playplayPath, "utf-8") !== playplayContent) {
-        fs5.mkdirSync(dir, { recursive: true });
-        fs5.writeFileSync(playplayPath, playplayContent, { mode: 384 });
+      if (!fs6.existsSync(playplayPath) || fs6.readFileSync(playplayPath, "utf-8") !== playplayContent) {
+        fs6.mkdirSync(dir, { recursive: true });
+        fs6.writeFileSync(playplayPath, playplayContent, { mode: 384 });
       }
-    } else if (redisAuthoritative && fs5.existsSync(playplayPath)) {
+    } else if (redisAuthoritative && fs6.existsSync(playplayPath)) {
       try {
-        fs5.rmSync(playplayPath, { force: true });
+        fs6.rmSync(playplayPath, { force: true });
       } catch {
       }
     }
-    const amazonPath = path4.join(dir, "amazon-session.json");
+    try {
+      const metaShared = await kvGet2("session:spotify-playplay-client");
+      if (metaShared) {
+        const metaPath = path5.join(dir, "playplay-client.json");
+        if (!fs6.existsSync(metaPath) || fs6.readFileSync(metaPath, "utf-8") !== metaShared) {
+          fs6.mkdirSync(dir, { recursive: true });
+          fs6.writeFileSync(metaPath, metaShared, { mode: 384 });
+        }
+      }
+    } catch {
+    }
+    await writeIfChanged("spdc-web-session.json", "session:spotify-web");
+    try {
+      const wvdShared = await kvGet2("session:spotify-wvd");
+      const wvdPath = path5.join(dir, "spotify-device.wvd");
+      if (!wvdShared) {
+        if (redisAuthoritative && fs6.existsSync(wvdPath)) {
+          try {
+            fs6.rmSync(wvdPath, { force: true });
+          } catch {
+          }
+        }
+      } else {
+        const decoded = Buffer.from(wvdShared, "base64");
+        if (!fs6.existsSync(wvdPath) || !fs6.readFileSync(wvdPath).equals(decoded)) {
+          fs6.mkdirSync(dir, { recursive: true });
+          fs6.writeFileSync(wvdPath, decoded, { mode: 384 });
+        }
+      }
+    } catch {
+    }
+    const amazonPath = path5.join(dir, "amazon-session.json");
     const amazonShared = await kvGet2("session:amazon");
     if (amazonShared) {
       const mobileMaterial = (raw) => {
@@ -29656,10 +29890,10 @@ async function hydrateSessionsFromRedis(force = false) {
           return false;
         }
       };
-      const existing = fs5.existsSync(amazonPath) ? fs5.readFileSync(amazonPath, "utf-8") : null;
+      const existing = fs6.existsSync(amazonPath) ? fs6.readFileSync(amazonPath, "utf-8") : null;
       if (!existing || existing !== amazonShared && (mobileMaterial(amazonShared) || !mobileMaterial(existing))) {
-        fs5.mkdirSync(dir, { recursive: true });
-        fs5.writeFileSync(amazonPath, amazonShared, { mode: 384 });
+        fs6.mkdirSync(dir, { recursive: true });
+        fs6.writeFileSync(amazonPath, amazonShared, { mode: 384 });
       }
     }
   } catch {
@@ -29673,11 +29907,11 @@ function withLibrespotLock(fn) {
 }
 function ffmpegBin() {
   const bundled = ffmpegPath;
-  if (bundled && fs5.existsSync(bundled)) return bundled;
-  const direct = path4.join(process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg.exe");
-  if (fs5.existsSync(direct)) return direct;
-  const linux = path4.join(process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg");
-  if (fs5.existsSync(linux)) return linux;
+  if (bundled && fs6.existsSync(bundled)) return bundled;
+  const direct = path5.join(process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg.exe");
+  if (fs6.existsSync(direct)) return direct;
+  const linux = path5.join(process.cwd(), "node_modules", "ffmpeg-static", "ffmpeg");
+  if (fs6.existsSync(linux)) return linux;
   if (bundled) return bundled;
   throw new Error("ffmpeg binary not found \u2014 run npm install");
 }
@@ -29698,11 +29932,11 @@ function largestFileSize(dir) {
   let best = 0;
   const walk2 = (d2, depth = 0) => {
     if (depth > 4) return;
-    for (const e2 of fs5.readdirSync(d2, { withFileTypes: true })) {
-      const p = path4.join(d2, e2.name);
+    for (const e2 of fs6.readdirSync(d2, { withFileTypes: true })) {
+      const p = path5.join(d2, e2.name);
       try {
         if (e2.isDirectory()) walk2(p, depth + 1);
-        else best = Math.max(best, fs5.statSync(p).size);
+        else best = Math.max(best, fs6.statSync(p).size);
       } catch {
       }
     }
@@ -29716,16 +29950,16 @@ function largestFileSize(dir) {
 function findAudioFile(dir) {
   const candidates = [];
   const walk2 = (d2) => {
-    for (const e2 of fs5.readdirSync(d2, { withFileTypes: true })) {
-      const p = path4.join(d2, e2.name);
+    for (const e2 of fs6.readdirSync(d2, { withFileTypes: true })) {
+      const p = path5.join(d2, e2.name);
       if (e2.isDirectory()) walk2(p);
       else if (/\.(m4a|mp4|flac|ogg|opus|mp3|wav)$/i.test(e2.name)) candidates.push(p);
     }
   };
   walk2(dir);
   if (!candidates.length) return null;
-  candidates.sort((a2, b2) => fs5.statSync(b2).size - fs5.statSync(a2).size);
-  return { file: candidates[0], size: fs5.statSync(candidates[0]).size };
+  candidates.sort((a2, b2) => fs6.statSync(b2).size - fs6.statSync(a2).size);
+  return { file: candidates[0], size: fs6.statSync(candidates[0]).size };
 }
 async function appleDevToken() {
   if (devJwtCache && Date.now() - devJwtCache.at < 50 * 60 * 1e3) return devJwtCache.token;
@@ -29775,10 +30009,10 @@ async function appleAudioTraits(id, storefront2, mediaToken) {
 }
 function isM4aMagic(file) {
   try {
-    const fd = fs5.openSync(file, "r");
+    const fd = fs6.openSync(file, "r");
     const head = Buffer.alloc(12);
-    fs5.readSync(fd, head, 0, 12, 0);
-    fs5.closeSync(fd);
+    fs6.readSync(fd, head, 0, 12, 0);
+    fs6.closeSync(fd);
     return head.toString("latin1", 4, 8) === "ftyp";
   } catch {
     return false;
@@ -29821,7 +30055,7 @@ async function markAppleRenditionBad(adamId, quality) {
 }
 async function downloadAppleNative(adamId, quality, tokens) {
   const configuredMediaToken = tokens.appleMediaToken || pickToken("apple") || void 0;
-  const amdl = [path4.join(process.cwd(), "bin", "amdl.exe"), path4.join(process.cwd(), "bin", "amdl")].find((p) => fs5.existsSync(p));
+  const amdl = [path5.join(process.cwd(), "bin", "amdl.exe"), path5.join(process.cwd(), "bin", "amdl")].find((p) => fs6.existsSync(p));
   if (!amdl) throw new Error("bin/amdl[.exe] missing");
   const wrappers = [];
   try {
@@ -29895,7 +30129,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
       definitiveNo: results.filter((r2) => !r2.ok && !r2.inconclusive).length
     };
   };
-  const workDir = fs5.mkdtempSync(path4.join(os.tmpdir(), "amdl-"));
+  const workDir = fs6.mkdtempSync(path5.join(os.tmpdir(), "amdl-"));
   let wrapperLease = null;
   let wrapperProxy = null;
   const releaseLease = () => {
@@ -29916,7 +30150,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
     } catch {
     }
     try {
-      fs5.rmSync(workDir, { recursive: true, force: true });
+      fs6.rmSync(workDir, { recursive: true, force: true });
     } catch {
     }
   };
@@ -30016,7 +30250,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
   let activeWrapper = null;
   let waitMs = 0;
   let leaseError = null;
-  const leaseHolder = `wrapper:${tokens.jobId ?? "direct"}:${crypto9.randomBytes(6).toString("hex")}`;
+  const leaseHolder = `wrapper:${tokens.jobId ?? "direct"}:${crypto10.randomBytes(6).toString("hex")}`;
   for (const candidate of leaseCandidates) {
     try {
       const acquired = await tryAcquireWrapperLease({
@@ -30094,8 +30328,8 @@ async function downloadAppleNative(adamId, quality, tokens) {
       "  keep-original: true",
       ""
     ].join("\n");
-    const cfgPath = path4.join(workDir, `config-${q}.yaml`);
-    fs5.writeFileSync(cfgPath, config, { mode: 384 });
+    const cfgPath = path5.join(workDir, `config-${q}.yaml`);
+    fs6.writeFileSync(cfgPath, config, { mode: 384 });
     return cfgPath;
   };
   const pickAudioFromOutput = (stdout, q) => {
@@ -30106,14 +30340,14 @@ async function downloadAppleNative(adamId, quality, tokens) {
         for (const it of items) {
           const p = it.path;
           if (!p || !/\.(m4a|mp4|aac)$/i.test(p)) continue;
-          const abs = path4.isAbsolute(p) ? p : path4.join(process.cwd(), p);
-          if (fs5.existsSync(abs) && fs5.statSync(abs).size > 1e4) return { file: abs, size: fs5.statSync(abs).size };
+          const abs = path5.isAbsolute(p) ? p : path5.join(process.cwd(), p);
+          if (fs6.existsSync(abs) && fs6.statSync(abs).size > 1e4) return { file: abs, size: fs6.statSync(abs).size };
         }
       } catch {
       }
     }
-    const scoped = path4.join(workDir, q === "aac" ? "aac" : "alac");
-    return fs5.existsSync(scoped) ? findAudioFile(scoped) : null;
+    const scoped = path5.join(workDir, q === "aac" ? "aac" : "alac");
+    return fs6.existsSync(scoped) ? findAudioFile(scoped) : null;
   };
   const AMDL_RETRYABLE = /wsarecv|forcibly closed|ECONNRESET|ECONNABORTED|ETIMEDOUT|i\/o timeout|unexpected EOF|read fragment|stream error|connection reset|failed to get token|decode mdat|Failed to run v4|TLS handshake|broken pipe/i;
   const requestedLadder = quality === "aac" ? ["aac"] : quality === "alac" ? ["alac", "aac"] : ["alac-hi", "alac", "aac"];
@@ -30123,8 +30357,8 @@ async function downloadAppleNative(adamId, quality, tokens) {
     console.warn(`[apple] ${useId}: audioTraits omit hi-res; treating that as untrusted metadata and validating the maximum rendition instead of lowering the ceiling`);
   }
   const runQuality = async (q, signal, hooks = {}) => {
-    const outSub = path4.join(workDir, q === "aac" ? "aac" : "alac");
-    if (fs5.existsSync(outSub)) fs5.rmSync(outSub, { recursive: true, force: true });
+    const outSub = path5.join(workDir, q === "aac" ? "aac" : "alac");
+    if (fs6.existsSync(outSub)) fs6.rmSync(outSub, { recursive: true, force: true });
     const cfgPath = writeConfig(q);
     const args = ["-c", cfgPath, "--json", ...q === "aac" ? ["--aac"] : [], trackUrl];
     let qualityErr = "";
@@ -30166,7 +30400,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
           qualityErr = `${q} returned ${appleQualityLabel(media)} instead of ALAC - refusing lossy audio in a lossless tier`;
           console.warn(`[apple] ${useId}: ${qualityErr}`);
           try {
-            fs5.unlinkSync(picked.file);
+            fs6.unlinkSync(picked.file);
           } catch {
           }
           return { picked: null, error: qualityErr };
@@ -30180,7 +30414,7 @@ async function downloadAppleNative(adamId, quality, tokens) {
         console.warn(`[apple] amdl ${q} attempt ${attempt + 1} produced corrupt audio: ${sanitizeToolLog(qualityErr)}`);
         const alacRate = q === "alac-hi" && attempt === 1 ? media?.sampleRate ?? await probeAlacSampleRate(picked.file) : 0;
         try {
-          fs5.unlinkSync(picked.file);
+          fs6.unlinkSync(picked.file);
         } catch {
         }
         if (attempt === 0) {
@@ -30296,15 +30530,15 @@ async function downloadAppleNative(adamId, quality, tokens) {
     throw new Error("amdl produced a non-m4a file \u2014 refusing to serve (Apple audio must be .m4a)");
   }
   const dest = tmpOutPath("apple-native", "m4a");
-  fs5.renameSync(found.file, dest);
+  fs6.renameSync(found.file, dest);
   cleanupWork();
-  return { file: dest, size: fs5.statSync(dest).size, format: "m4a", media: foundMedia };
+  return { file: dest, size: fs6.statSync(dest).size, format: "m4a", media: foundMedia };
 }
-async function gwFetch(path9, token, opts = {}, retried = false) {
+async function gwFetch(path10, token, opts = {}, retried = false) {
   const axios2 = (await Promise.resolve().then(() => (init_axios2(), axios_exports))).default;
   try {
     const res = await axios2({
-      url: `${AMAZON_GW}${path9}`,
+      url: `${AMAZON_GW}${path10}`,
       method: opts.method ?? "GET",
       data: opts.json,
       headers: { Authorization: `Bearer ${token}`, Accept: "application/json", ...opts.json ? { "Content-Type": "application/json" } : {} },
@@ -30317,7 +30551,7 @@ async function gwFetch(path9, token, opts = {}, retried = false) {
     if ((status === 401 || status === 422 || status === 403) && !retried) {
       const { refreshAmazonToken: refreshAmazonToken2 } = await Promise.resolve().then(() => (init_amazon(), amazon_exports));
       const fresh = await refreshAmazonToken2(token);
-      if (fresh && fresh !== token) return gwFetch(path9, fresh, opts, true);
+      if (fresh && fresh !== token) return gwFetch(path10, fresh, opts, true);
     }
     if (status === 401 || status === 422 || /session_(expired|invalid)|token.*(expired|invalid)/i.test(detail)) {
       throw new Error("Amazon token expired \u2014 get a fresh session JWT at amz.dezalty.com");
@@ -30355,7 +30589,7 @@ async function amazonWidevineKey(pssh, token, rid = "", asin = "") {
   await hydrateSessionsFromRedis(true).catch(() => {
   });
   const localKey = async () => {
-    const line = await runNativeTool(PY_BIN, [path4.join(process.cwd(), "tools", "amz-license.py"), pssh, "--rid", rid, "--asin", asin], PY_ENV, 6e4);
+    const line = await runNativeTool(PY_BIN, [path5.join(process.cwd(), "tools", "amz-license.py"), pssh, "--rid", rid, "--asin", asin], PY_ENV, 6e4);
     const m = line.trim().match(/^([0-9a-fA-F]{32}):([0-9a-fA-F]{32})$/);
     if (!m) throw new Error(`license tool returned unexpected output: ${line.slice(0, 200)}`);
     return m[2];
@@ -30366,7 +30600,7 @@ async function amazonWidevineKey(pssh, token, rid = "", asin = "") {
     if (res?.key) return res.key;
     throw new Error("gateway returned no key");
   };
-  const wvdExists = fs5.existsSync(path4.join(process.cwd(), "data", "amazon-device.wvd"));
+  const wvdExists = fs6.existsSync(path5.join(process.cwd(), "data", "amazon-device.wvd"));
   const order = wvdExists ? [localKey, gatewayKey] : [gatewayKey, localKey];
   let firstErr = null;
   for (const step of order) {
@@ -30383,7 +30617,7 @@ async function resolveAmazonDirect(asin) {
   materializeSessions();
   await hydrateSessionsFromRedis(true).catch(() => {
   });
-  const out = await runNativeTool(PY_BIN, [path4.join(process.cwd(), "tools", "amz-manifest.py"), asin], PY_ENV, 9e4);
+  const out = await runNativeTool(PY_BIN, [path5.join(process.cwd(), "tools", "amz-manifest.py"), asin], PY_ENV, 9e4);
   const line = out.trim().split("\n").pop() ?? "";
   let picked;
   try {
@@ -30445,7 +30679,7 @@ async function resolveAmazonStreams(asin, quality, tokens) {
     );
   }
 }
-var TIMEOUT_MS, AMDL_MAX_MEMORY_LIMIT_MB, SPOTIRIP_CREDS_NAME, SPOTIRIP_TIMEOUT_MS, sleep, PY_ENV, PY_BIN, sessionsMaterialized, sessionsHydratedAt, librespotQueue, DAEMON_IDLE_MS, SpotifyDaemon, spotifyDaemon, SPOTIFY_ATTEMPTS, devJwtCache, APPLE_BAD_RENDITION_TTL_S, appleBadRenditionMem, appleBadRenditionKey, AMAZON_GW, isAmazonIneligible;
+var TIMEOUT_MS, AMDL_MAX_MEMORY_LIMIT_MB, SPOTIRIP_CREDS_NAME, SPOTIRIP_TIMEOUT_MS, SPOTIFY_WV_TIMEOUT_MS, sleep, PY_ENV, PY_BIN, sessionsMaterialized, sessionsHydratedAt, librespotQueue, DAEMON_IDLE_MS, SpotifyDaemon, spotifyDaemon, SPOTIFY_ATTEMPTS, devJwtCache, APPLE_BAD_RENDITION_TTL_S, appleBadRenditionMem, appleBadRenditionKey, AMAZON_GW, isAmazonIneligible;
 var init_native_tools = __esm({
   "lib/platforms/native-tools.ts"() {
     "use strict";
@@ -30456,11 +30690,13 @@ var init_native_tools = __esm({
     init_apple_wrapper_registry();
     init_apple_wrapper_client();
     init_account_scheduler();
+    init_spotirip_client_meta();
     init_types();
     TIMEOUT_MS = 6e5;
     AMDL_MAX_MEMORY_LIMIT_MB = Math.max(1, Number(process.env.AMDL_MAX_MEMORY_LIMIT_MB ?? 1) || 1);
     SPOTIRIP_CREDS_NAME = "playplay-creds.json";
     SPOTIRIP_TIMEOUT_MS = Math.max(3e4, Number(process.env.SPOTIRIP_TIMEOUT_MS ?? 15e4) || 15e4);
+    SPOTIFY_WV_TIMEOUT_MS = Math.max(3e4, Number(process.env.SPOTIFY_WV_TIMEOUT_MS ?? 18e4) || 18e4);
     sleep = (ms) => new Promise((r2) => setTimeout(r2, ms));
     PY_ENV = { PROTOCOL_BUFFERS_PYTHON_IMPLEMENTATION: "python" };
     PY_BIN = resolvePythonBin();
@@ -30545,7 +30781,7 @@ var init_native_tools = __esm({
         if (this.starting) return this.starting;
         this.starting = (async () => {
           const creds = await this.credFile();
-          const proc = spawn3(PY_BIN, [path4.join(process.cwd(), "tools", "spotify-native.py"), "--daemon", "--creds", creds], {
+          const proc = spawn3(PY_BIN, [path5.join(process.cwd(), "tools", "spotify-native.py"), "--daemon", "--creds", creds], {
             env: { ...process.env, ...PY_ENV },
             windowsHide: true
           });
@@ -30592,7 +30828,7 @@ var init_native_tools = __esm({
           this.proc.stdin.write(JSON.stringify({ track, quality, mode: "file", out }) + "\n");
           const res = JSON.parse(await this.line());
           if (res.error) throw new Error(res.error);
-          if (!res.file || !fs5.existsSync(res.file)) throw new Error("tool produced no file");
+          if (!res.file || !fs6.existsSync(res.file)) throw new Error("tool produced no file");
           return res;
         });
       }
@@ -30617,8 +30853,8 @@ var init_native_tools = __esm({
               this.idleTimer = null;
             }
             if (head.file) {
-              const st = fs5.statSync(head.file);
-              settle2({ stream: fs5.createReadStream(head.file), size: st.size, cleanup: () => fs5.unlink(head.file, () => {
+              const st = fs6.statSync(head.file);
+              settle2({ stream: fs6.createReadStream(head.file), size: st.size, cleanup: () => fs6.unlink(head.file, () => {
               }) });
               return;
             }
@@ -30801,11 +31037,11 @@ var init_media_taggers = __esm({
 });
 
 // lib/temp-cleanup.ts
-import fs6 from "fs";
+import fs7 from "fs";
 function rmrfSafe(target) {
   const attempt = () => {
     try {
-      fs6.rmSync(target, { recursive: true, force: true, maxRetries: 2, retryDelay: 150 });
+      fs7.rmSync(target, { recursive: true, force: true, maxRetries: 2, retryDelay: 150 });
       return true;
     } catch {
       return false;
@@ -30847,7 +31083,7 @@ function noteAccountEvidence(platform, token, meta) {
   const merged = { ...prior, ...meta, at: Date.now() };
   runtimeEvidence.set(key, merged);
   if (!queueEnabled()) return;
-  const unchanged = prior && prior.region === merged.region && prior.tier === merged.tier && prior.fullAudio === merged.fullAudio && prior.playPlay === merged.playPlay && prior.invalid === merged.invalid && Date.now() - Number(prior.at ?? 0) < 10 * 60 * 1e3;
+  const unchanged = prior && prior.region === merged.region && prior.tier === merged.tier && prior.fullAudio === merged.fullAudio && prior.playPlay === merged.playPlay && prior.webSession === merged.webSession && prior.invalid === merged.invalid && Date.now() - Number(prior.at ?? 0) < 10 * 60 * 1e3;
   if (unchanged) return;
   void kvSet(redisKey(platform, token), JSON.stringify(merged)).catch(() => {
   });
@@ -30891,10 +31127,10 @@ var init_account_evidence = __esm({
 import { spawn as spawn4 } from "child_process";
 import { Readable as Readable3, Transform as Transform2, pipeline as pipeline2 } from "stream";
 import { pipeline as pipelineAsync } from "stream/promises";
-import fs7 from "fs";
+import fs8 from "fs";
 import os2 from "os";
-import path5 from "path";
-import crypto10 from "crypto";
+import path6 from "path";
+import crypto11 from "crypto";
 function normalizeArtUrl(url2) {
   if (!url2) return void 0;
   const proxyMatch = url2.match(/\/api\/image-proxy\?url=([^&]+)/);
@@ -31377,6 +31613,28 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
       await hydrateAccountEvidence([{ platform: "spotify", token: SPOTIFY_VIRTUAL_ACCOUNT }]).catch(() => {
       });
     }
+    let webSessionErr = null;
+    const wsEvidence = getAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT);
+    const wsBlocked = wsEvidence?.webSession === "blocked" && Date.now() - Number(wsEvidence.webSessionAt ?? wsEvidence.at ?? 0) < 6 * 60 * 60 * 1e3;
+    if (spotifyWebUsable() && !wsBlocked) {
+      try {
+        const r2 = await downloadSpotifyViaWebSession(trackId);
+        if (wsEvidence?.webSession !== "capable") {
+          noteAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT, { webSession: "capable", webSessionAt: Date.now() });
+        }
+        return {
+          stream: fs8.createReadStream(r2.file),
+          format: r2.format,
+          contentLength: r2.size || void 0,
+          cleanup: r2.cleanup
+        };
+      } catch (e2) {
+        webSessionErr = e2;
+        if (/spotify_web_auth/i.test(e2?.message ?? "")) {
+          noteAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT, { webSession: "blocked", webSessionAt: Date.now() });
+        }
+      }
+    }
     let playPlayErr = null;
     const ppEvidence = getAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT);
     const ppBlocked = ppEvidence?.playPlay === "blocked" && Date.now() - Number(ppEvidence.playPlayAt ?? ppEvidence.at ?? 0) < 6 * 60 * 60 * 1e3;
@@ -31387,7 +31645,7 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
           noteAccountEvidence("spotify", SPOTIFY_VIRTUAL_ACCOUNT, { playPlay: "capable", playPlayAt: Date.now() });
         }
         return {
-          stream: fs7.createReadStream(r2.file),
+          stream: fs8.createReadStream(r2.file),
           format: r2.format,
           contentLength: r2.size || void 0,
           cleanup: r2.cleanup
@@ -31418,8 +31676,11 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
         if (/premium_required|drm_migrated/i.test(e2?.message ?? "")) throw e2;
       }
     }
-    if (lastErr && playPlayErr instanceof DownloadError && !(lastErr instanceof DownloadError)) throw playPlayErr;
-    throw lastErr ?? playPlayErr ?? new Error("spotify download failed");
+    if (lastErr && !(lastErr instanceof DownloadError)) {
+      if (playPlayErr instanceof DownloadError) throw playPlayErr;
+      if (webSessionErr instanceof DownloadError) throw webSessionErr;
+    }
+    throw lastErr ?? playPlayErr ?? webSessionErr ?? new Error("spotify download failed");
   }
   if (source === "apple-preview") {
     const url2 = await itunesPreview(trackId);
@@ -31459,7 +31720,7 @@ async function rawProduce(source, trackId, spec, ctx, signal, onProgress) {
       }
     }
     if (!r2) throw appleErr ?? new Error("apple native resolution failed");
-    const st = fs7.statSync(r2.file);
+    const st = fs8.statSync(r2.file);
     return { file: r2.file, format: "m4a", contentLength: st.size, media: r2.media };
   }
   if (source === "amazon" || source === "amazon-native") {
@@ -31536,7 +31797,7 @@ async function rawProduceAccountAware(source, trackId, spec, ctx, signal, onProg
   const rotation = ACCOUNT_ROTATION[source];
   if (!rotation) {
     if (source === "spotify" || source === "spotify-native") {
-      const holder = `${process.env.WORKER_ID ?? os2.hostname()}:${spec.jobId ?? "direct"}:${crypto10.randomBytes(4).toString("hex")}`;
+      const holder = `${process.env.WORKER_ID ?? os2.hostname()}:${spec.jobId ?? "direct"}:${crypto11.randomBytes(4).toString("hex")}`;
       const acquired = await tryAcquireAccountLease({
         platform: "spotify",
         token: "connected-oauth-session",
@@ -31600,7 +31861,7 @@ async function rawProduceAccountAware(source, trackId, spec, ctx, signal, onProg
   let accountsTried = 0;
   const discardUpstream = (upstream) => {
     upstream.stream?.destroy();
-    if (upstream.file) fs7.unlink(upstream.file, () => {
+    if (upstream.file) fs8.unlink(upstream.file, () => {
     });
     upstream.cleanup?.();
   };
@@ -31631,7 +31892,7 @@ async function rawProduceAccountAware(source, trackId, spec, ctx, signal, onProg
     if (signal?.aborted) throw new Error("cancelled");
     const leaseLost = new AbortController();
     const attemptSignal = AbortSignal.any([...signal ? [signal] : [], leaseLost.signal]);
-    const holder = `acct:${spec.jobId ?? "direct"}:${crypto10.randomBytes(6).toString("hex")}`;
+    const holder = `acct:${spec.jobId ?? "direct"}:${crypto11.randomBytes(6).toString("hex")}`;
     let lease = null;
     try {
       const acquired = await tryAcquireAccountLease({
@@ -31817,7 +32078,7 @@ async function validateProducedAudio(file, childRef) {
     throw new DownloadError("network", `produced artifact failed decode validation (${scan.detail ?? "bitstream damage"}) \u2014 the artifact is corrupt and must be re-produced`);
   }
   if (scan.verdict === "inconclusive" && scan.detail) {
-    console.warn(`[validate] decode scan inconclusive for ${path5.basename(file)} \u2014 accepting artifact unverified: ${scan.detail}`);
+    console.warn(`[validate] decode scan inconclusive for ${path6.basename(file)} \u2014 accepting artifact unverified: ${scan.detail}`);
   }
 }
 async function assertProducedOutputHonesty(file, spec, inputMedia) {
@@ -31837,7 +32098,7 @@ async function assertProducedOutputHonesty(file, spec, inputMedia) {
   if (!rule) return;
   const media = await probeAudioStreamInfo(file, ffmpegBin(), { timeoutMs: 1e4 });
   if (!media?.codec) {
-    console.warn(`[validate] output codec probe inconclusive for ${path5.basename(file)} \u2014 accepting artifact unverified`);
+    console.warn(`[validate] output codec probe inconclusive for ${path6.basename(file)} \u2014 accepting artifact unverified`);
     return;
   }
   if (!rule.test(media.codec)) {
@@ -32005,7 +32266,7 @@ async function stageToFile(spec, jobId, signal, upstream) {
     up = upstream ?? await produceTrackStream(spec, signal, (bytes) => {
       prog({ stage: "downloading", received: bytes, unit: "bytes" });
     });
-    dir = fs7.mkdtempSync(path5.join(os2.tmpdir(), "stage-"));
+    dir = fs8.mkdtempSync(path6.join(os2.tmpdir(), "stage-"));
   } catch (e2) {
     try {
       up?.cleanup?.();
@@ -32017,7 +32278,7 @@ async function stageToFile(spec, jobId, signal, upstream) {
     }
     throw e2;
   }
-  let inExt = up.file ? path5.extname(up.file).slice(1) || EXT_OF_FORMAT[up.format] || "m4a" : EXT_OF_FORMAT[up.format] ?? "mp4";
+  let inExt = up.file ? path6.extname(up.file).slice(1) || EXT_OF_FORMAT[up.format] || "m4a" : EXT_OF_FORMAT[up.format] ?? "mp4";
   let abortFn = null;
   const ffRef = {};
   const cleanup = () => {
@@ -32066,15 +32327,15 @@ async function stageToFile(spec, jobId, signal, upstream) {
     const artBuf = await artP;
     let metaFile;
     if (doTags) {
-      metaFile = path5.join(dir, "meta.txt");
-      fs7.writeFileSync(metaFile, buildFFMetadata(spec, artBuf && vorbisArt ? flacPictureBlock(artBuf) : void 0), "utf-8");
+      metaFile = path6.join(dir, "meta.txt");
+      fs8.writeFileSync(metaFile, buildFFMetadata(spec, artBuf && vorbisArt ? flacPictureBlock(artBuf) : void 0), "utf-8");
     }
     let artFile;
     if (artBuf && !vorbisArt && outExt !== "mp3") {
-      artFile = path5.join(dir, "art.jpg");
-      fs7.writeFileSync(artFile, artBuf);
+      artFile = path6.join(dir, "art.jpg");
+      fs8.writeFileSync(artFile, artBuf);
     }
-    const outFile = path5.join(dir, `out.${outExt}`);
+    const outFile = path6.join(dir, `out.${outExt}`);
     prog({ stage: "processing" });
     const noWork = skipRecode && !doTags && !up.decryptKey;
     const streamableIn = !noWork && !up.file && !!up.stream && !up.decryptKey && STREAMABLE_IN.has(inExt);
@@ -32104,18 +32365,18 @@ async function stageToFile(spec, jobId, signal, upstream) {
         meteredInput,
         ffRef
       );
-      const st2 = fs7.statSync(outFile);
+      const st2 = fs8.statSync(outFile);
       await validateProducedAudio(outFile, ffRef);
       await assertProducedOutputHonesty(outFile, spec, up.media);
       disarmAbort();
       return { file: outFile, ext: outExt, size: st2.size, dir, servedBy: up.servedBy, isPreview: up.isPreview };
     }
-    let src = path5.join(dir, `in.${inExt}`);
+    let src = path6.join(dir, `in.${inExt}`);
     prog({ stage: "downloading", total: up.contentLength, unit: "bytes" });
     let received = 0;
     if (up.file) {
-      fs7.renameSync(up.file, src);
-      received = fs7.statSync(src).size;
+      fs8.renameSync(up.file, src);
+      received = fs8.statSync(src).size;
     } else {
       let lastMirrored = 0;
       const meter = new Transform2({
@@ -32136,7 +32397,7 @@ async function stageToFile(spec, jobId, signal, upstream) {
       const abortUpstream = () => up.stream?.destroy(new Error("cancelled"));
       signal?.addEventListener("abort", abortUpstream, { once: true });
       try {
-        await pipelineAsync(up.stream, meter, fs7.createWriteStream(src));
+        await pipelineAsync(up.stream, meter, fs8.createWriteStream(src));
       } finally {
         signal?.removeEventListener("abort", abortUpstream);
       }
@@ -32146,19 +32407,19 @@ async function stageToFile(spec, jobId, signal, upstream) {
       const headBuf = Buffer.alloc(16);
       let hfd = null;
       try {
-        hfd = fs7.openSync(src, "r");
-        fs7.readSync(hfd, headBuf, 0, 16, 0);
+        hfd = fs8.openSync(src, "r");
+        fs8.readSync(hfd, headBuf, 0, 16, 0);
       } catch {
       } finally {
         try {
-          if (hfd != null) fs7.closeSync(hfd);
+          if (hfd != null) fs8.closeSync(hfd);
         } catch {
         }
       }
       const sniffed = sniffExt(headBuf);
       if (sniffed && sniffed !== inExt) {
-        const fixed = path5.join(dir, `in.${sniffed}`);
-        fs7.renameSync(src, fixed);
+        const fixed = path6.join(dir, `in.${sniffed}`);
+        fs8.renameSync(src, fixed);
         console.warn(`[stage] relabeled '${inExt}' \u2192 '${sniffed}' by magic bytes ("${spec.title}")`);
         inExt = sniffed;
         src = fixed;
@@ -32176,25 +32437,25 @@ async function stageToFile(spec, jobId, signal, upstream) {
       await validateProducedAudio(src, ffRef);
       await assertProducedOutputHonesty(src, spec, up.media);
       disarmAbort();
-      return { file: src, ext: outExt, size: fs7.statSync(src).size, dir, servedBy: up.servedBy, isPreview: up.isPreview };
+      return { file: src, ext: outExt, size: fs8.statSync(src).size, dir, servedBy: up.servedBy, isPreview: up.isPreview };
     }
     if (outExt === "mp3" && doTags) {
-      const stripped = path5.join(dir, "stripped.mp3");
+      const stripped = path6.join(dir, "stripped.mp3");
       await runFfmpeg(["-y", "-hide_banner", "-loglevel", "error", "-i", src, "-map_metadata", "-1", "-id3v2_version", "0", "-c", "copy", stripped], 3e5, ffRef);
       const tagged = buildId3v2(spec, artBuf);
-      const out = fs7.openSync(outFile, "w");
+      const out = fs8.openSync(outFile, "w");
       try {
-        fs7.writeSync(out, tagged);
-        const sfd = fs7.openSync(stripped, "r");
+        fs8.writeSync(out, tagged);
+        const sfd = fs8.openSync(stripped, "r");
         try {
           const buf = Buffer.alloc(1 << 20);
           let n2;
-          while ((n2 = fs7.readSync(sfd, buf, 0, buf.length, null)) > 0) fs7.writeSync(out, buf, 0, n2);
+          while ((n2 = fs8.readSync(sfd, buf, 0, buf.length, null)) > 0) fs8.writeSync(out, buf, 0, n2);
         } finally {
-          fs7.closeSync(sfd);
+          fs8.closeSync(sfd);
         }
       } finally {
-        fs7.closeSync(out);
+        fs8.closeSync(out);
       }
     } else {
       await runFfmpeg(
@@ -32212,7 +32473,7 @@ async function stageToFile(spec, jobId, signal, upstream) {
         ffRef
       );
     }
-    const st = fs7.statSync(outFile);
+    const st = fs8.statSync(outFile);
     await validateProducedAudio(outFile, ffRef);
     await assertProducedOutputHonesty(outFile, spec, up.media);
     disarmAbort();
@@ -32414,7 +32675,7 @@ var init_server_download = __esm({
 });
 
 // lib/platforms/spotify-partner.ts
-import crypto11 from "node:crypto";
+import crypto12 from "node:crypto";
 async function getTotp() {
   if (totpCache && Date.now() - totpCache.at < 12 * 60 * 60 * 1e3) return totpCache;
   const res = await axios_default.get(TOTP_SECRETS_URL, { timeout: 1e4 });
@@ -32430,7 +32691,7 @@ function generateTotp(secret, timestampMs) {
   const counter = Math.floor(timestampMs / 1e3 / 30);
   const buf = Buffer.alloc(8);
   buf.writeBigUInt64BE(BigInt(counter));
-  const h2 = crypto11.createHmac("sha1", secret).update(buf).digest();
+  const h2 = crypto12.createHmac("sha1", secret).update(buf).digest();
   const off = h2[h2.length - 1] & 15;
   const bin = (h2[off] & 127) << 24 | (h2[off + 1] & 255) << 16 | (h2[off + 2] & 255) << 8 | h2[off + 3] & 255;
   return String(bin % 1e6).padStart(6, "0");
@@ -32515,8 +32776,8 @@ var init_spotify_partner = __esm({
 });
 
 // lib/platforms/spotify.ts
-import fs8 from "node:fs";
-import path6 from "node:path";
+import fs9 from "node:fs";
+import path7 from "node:path";
 function credList(ctx) {
   const out = [];
   const add = (id, secret) => {
@@ -32546,8 +32807,8 @@ async function getAppToken(ctx, cred) {
   appTokens.set(cred.id, entry);
   return entry.token;
 }
-async function api(path9, params = {}, ctx, maxRetries = 3) {
-  const family = endpointFamily(path9);
+async function api(path10, params = {}, ctx, maxRetries = 3) {
+  const family = endpointFamily(path10);
   const creds = credList(ctx);
   if (!creds.length) throw new Error("Spotify Client ID + Secret required \u2014 set them in Settings \u2192 Service Tokens (developer.spotify.com app)");
   let lastErr = null;
@@ -32567,7 +32828,7 @@ async function api(path9, params = {}, ctx, maxRetries = 3) {
     }
     for (let attempt = 0; ; attempt++) {
       try {
-        return (await axios_default.get(`${API}${path9}`, { params: { market: MARKET, ...params }, headers: { Authorization: `Bearer ${token}` }, timeout: 15e3 })).data;
+        return (await axios_default.get(`${API}${path10}`, { params: { market: MARKET, ...params }, headers: { Authorization: `Bearer ${token}` }, timeout: 15e3 })).data;
       } catch (e2) {
         if (e2?.response?.status === 401 && attempt === 0) {
           appTokens.delete(cred.id);
@@ -32686,7 +32947,7 @@ async function pf(op, variables) {
   } catch (e2) {
     const msg = String(e2?.response?.data?.errors?.[0]?.message ?? e2?.message ?? "");
     try {
-      fs8.appendFileSync(path6.join(process.cwd(), ".tmp", "pf-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} ${op}: ${msg.slice(0, 300)} | status=${e2?.response?.status}
+      fs9.appendFileSync(path7.join(process.cwd(), ".tmp", "pf-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} ${op}: ${msg.slice(0, 300)} | status=${e2?.response?.status}
 `);
     } catch {
     }
@@ -32780,7 +33041,7 @@ var init_spotify = __esm({
     MARKET = "US";
     AUDIO_LABEL = "OGG \xB7 up to 320 kbps";
     rateLimitedUntil = /* @__PURE__ */ new Map();
-    endpointFamily = (path9) => (path9.match(/^\/([a-z]+)/i)?.[1] ?? "misc").toLowerCase();
+    endpointFamily = (path10) => (path10.match(/^\/([a-z]+)/i)?.[1] ?? "misc").toLowerCase();
     appTokens = /* @__PURE__ */ new Map();
     pfId = (uri) => (uri ?? "").split(":").pop() ?? "";
     pfExplicit = (label) => String(label ?? "").toUpperCase().startsWith("EXPLICIT");
@@ -33017,7 +33278,7 @@ var init_spotify = __esm({
             }
           } catch (e2) {
             try {
-              fs8.appendFileSync(path6.join(process.cwd(), ".tmp", "pf-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} getArtist-catch: ${String(e2?.message ?? e2).slice(0, 300)}
+              fs9.appendFileSync(path7.join(process.cwd(), ".tmp", "pf-errors.log"), `${(/* @__PURE__ */ new Date()).toISOString()} getArtist-catch: ${String(e2?.message ?? e2).slice(0, 300)}
 `);
             } catch {
             }
@@ -33151,9 +33412,9 @@ async function getDevToken() {
   });
   return devTokenPending;
 }
-async function am(path9, params = {}, ctx) {
+async function am(path10, params = {}, ctx) {
   const token = await getDevToken();
-  return (await axios_default.get(`${API2}/catalog/${storefront(ctx)}${path9}`, {
+  return (await axios_default.get(`${API2}/catalog/${storefront(ctx)}${path10}`, {
     params,
     headers: { Authorization: `Bearer ${token}`, Origin: "https://music.apple.com", "User-Agent": UA5 },
     timeout: 15e3
@@ -33669,9 +33930,9 @@ var init_platforms = __esm({
 });
 
 // lib/album-zip-produce.ts
-import fs9 from "fs";
+import fs10 from "fs";
 import os3 from "os";
-import path7 from "path";
+import path8 from "path";
 function crcUpdate(state, buf) {
   let c2 = state >>> 0;
   for (const b2 of buf) c2 = (CRC_TABLE[(c2 ^ b2) & 255] ^ c2 >>> 8) >>> 0;
@@ -33683,12 +33944,12 @@ function dosDateTime(d2 = /* @__PURE__ */ new Date()) {
   return { time, date };
 }
 function validateZipStructure(file, expectedEntries) {
-  const st = fs9.statSync(file);
-  const fd = fs9.openSync(file, "r");
+  const st = fs10.statSync(file);
+  const fd = fs10.openSync(file, "r");
   try {
     const tailLen = Math.min(st.size, 66e3);
     const tail = Buffer.alloc(tailLen);
-    fs9.readSync(fd, tail, 0, tailLen, st.size - tailLen);
+    fs10.readSync(fd, tail, 0, tailLen, st.size - tailLen);
     let pos = -1;
     for (let i2 = tailLen - 22; i2 >= 0; i2--) {
       if (tail.readUInt32LE(i2) === 101010256) {
@@ -33704,13 +33965,13 @@ function validateZipStructure(file, expectedEntries) {
     if (cdOffset + cdSize > st.size) throw new Error("zip central directory outside file bounds");
     if (cdOffset + cdSize + 22 > st.size) throw new Error("zip central directory truncated");
   } finally {
-    fs9.closeSync(fd);
+    fs10.closeSync(fd);
   }
 }
 async function produceAlbumZipFile(spec, jobId, shouldCancel) {
   const ctx = { tokens: spec.tokens ?? {}, country: spec.country };
-  const dir = fs9.mkdtempSync(path7.join(os3.tmpdir(), "albumzip-"));
-  const zipPath = path7.join(dir, `${clean(spec.zipName) || "album"}.zip`);
+  const dir = fs10.mkdtempSync(path8.join(os3.tmpdir(), "albumzip-"));
+  const zipPath = path8.join(dir, `${clean(spec.zipName) || "album"}.zip`);
   const writer = new ZipFileWriter(zipPath);
   const zipAbort = new AbortController();
   const cancelTimer = setInterval(() => {
@@ -33817,7 +34078,7 @@ ${failed.join("\r\n")}`,
       entries++;
     }
     writer.end();
-    const size = fs9.statSync(zipPath).size;
+    const size = fs10.statSync(zipPath).size;
     validateZipStructure(zipPath, entries);
     setProgress(jobId ?? "", { stage: "processing", label: "Archive verified", total: size, unit: "bytes" });
     clearInterval(cancelTimer);
@@ -33852,17 +34113,17 @@ var init_album_zip_produce = __esm({
         this.offset = 0;
         this.entries = [];
         this.closed = false;
-        this.fd = fs9.openSync(file, "w");
+        this.fd = fs10.openSync(file, "w");
       }
       write(buf) {
-        fs9.writeSync(this.fd, buf);
+        fs10.writeSync(this.fd, buf);
         this.offset += buf.length;
       }
       async addBuffer(name, data) {
         await this.addChunks(name, [data]);
       }
       async addFile(name, sourceFile, shouldCancel) {
-        const source = fs9.createReadStream(sourceFile, { highWaterMark: 1 << 20 });
+        const source = fs10.createReadStream(sourceFile, { highWaterMark: 1 << 20 });
         const cancelWatch = shouldCancel ? setInterval(() => {
           if (shouldCancel()) source.destroy(new Error("cancelled"));
         }, 250) : null;
@@ -33942,14 +34203,14 @@ var init_album_zip_produce = __esm({
         end.writeUInt32LE(cdSize, 12);
         end.writeUInt32LE(cdOffset, 16);
         this.write(end);
-        fs9.fsyncSync(this.fd);
-        fs9.closeSync(this.fd);
+        fs10.fsyncSync(this.fd);
+        fs10.closeSync(this.fd);
         this.closed = true;
       }
       abort() {
         if (!this.closed) {
           try {
-            fs9.closeSync(this.fd);
+            fs10.closeSync(this.fd);
           } catch {
           }
           this.closed = true;
@@ -33960,7 +34221,7 @@ var init_album_zip_produce = __esm({
 });
 
 // lib/live-download.ts
-import crypto12 from "crypto";
+import crypto13 from "crypto";
 function workerPublicBase() {
   const explicit = (process.env.WORKER_PUBLIC_URL ?? "").trim().replace(/\/+$/, "");
   if (explicit) return explicit;
@@ -33973,14 +34234,14 @@ function liveDownloadsEnabled() {
 function liveTokenForJob(jobId) {
   const secret = process.env.JOB_PAYLOAD_ENCRYPTION_KEY;
   if (!secret) return "";
-  return crypto12.createHmac("sha256", secret).update(`live-download:${jobId}`).digest("hex");
+  return crypto13.createHmac("sha256", secret).update(`live-download:${jobId}`).digest("hex");
 }
 function validLiveToken(jobId, token) {
   const expected = liveTokenForJob(jobId);
   if (!expected || !token) return false;
   const a2 = Buffer.from(expected);
   const b2 = Buffer.from(String(token));
-  return a2.length === b2.length && crypto12.timingSafeEqual(a2, b2);
+  return a2.length === b2.length && crypto13.timingSafeEqual(a2, b2);
 }
 var init_live_download = __esm({
   "lib/live-download.ts"() {
@@ -33989,8 +34250,8 @@ var init_live_download = __esm({
 });
 
 // lib/recent-downloads-server.ts
-import fs10 from "fs";
-import path8 from "path";
+import fs11 from "fs";
+import path9 from "path";
 function sanitize(entry) {
   if (!entry || typeof entry !== "object") return null;
   const s2 = (v, max = 300) => typeof v === "string" ? v.slice(0, max) : void 0;
@@ -34036,7 +34297,7 @@ async function readRaw() {
     }
   }
   try {
-    const parsed = JSON.parse(fs10.readFileSync(FILE2, "utf8"));
+    const parsed = JSON.parse(fs11.readFileSync(FILE2, "utf8"));
     return (Array.isArray(parsed) ? parsed : []).map(sanitize).filter(Boolean);
   } catch {
     return [];
@@ -34082,9 +34343,9 @@ async function recordGlobalDownload(input) {
     return;
   }
   try {
-    fs10.mkdirSync(path8.dirname(FILE2), { recursive: true });
+    fs11.mkdirSync(path9.dirname(FILE2), { recursive: true });
     const next = [entry, ...await readRaw()].slice(0, RAW_KEEP);
-    fs10.writeFileSync(FILE2, JSON.stringify(next));
+    fs11.writeFileSync(FILE2, JSON.stringify(next));
   } catch {
   }
 }
@@ -34097,7 +34358,7 @@ var init_recent_downloads_server = __esm({
     REDIS_KEY = "recent-downloads";
     MAX_ITEMS = 24;
     RAW_KEEP = MAX_ITEMS * 3;
-    FILE2 = path8.join(process.cwd(), "data", "recent-downloads.json");
+    FILE2 = path9.join(process.cwd(), "data", "recent-downloads.json");
   }
 });
 
@@ -34175,9 +34436,9 @@ var init_apple_capacity = __esm({
 var index_exports = {};
 import http5 from "http";
 import https4 from "https";
-import crypto13 from "crypto";
+import crypto14 from "crypto";
 import os4 from "os";
-import fs11 from "fs";
+import fs12 from "fs";
 import { pipeline as pipeline3 } from "stream";
 function signalWake() {
   wakePending = true;
@@ -34332,7 +34593,7 @@ async function handleLiveRequest(req, res, url2) {
     return;
   }
   const session = liveSessions.get(id);
-  if (!session || Date.now() >= session.expiresAt || !fs11.existsSync(session.file)) {
+  if (!session || Date.now() >= session.expiresAt || !fs12.existsSync(session.file)) {
     if (session && session.activeStreams === 0) destroyLiveSession(session);
     const j = await jobGet(id).catch(() => null);
     if (j?.stage === "done") {
@@ -34419,7 +34680,7 @@ async function handleLiveRequest(req, res, url2) {
   };
   res.on("close", release);
   res.on("drain", noteProgress);
-  const body = fs11.createReadStream(session.file, { start, end, highWaterMark: 1 << 20 });
+  const body = fs12.createReadStream(session.file, { start, end, highWaterMark: 1 << 20 });
   body.on("data", noteProgress);
   body.on("error", () => res.destroy());
   res.writeHead(status, headers2);
@@ -34427,7 +34688,7 @@ async function handleLiveRequest(req, res, url2) {
   });
 }
 async function uploadArtifact(args) {
-  const size = fs11.statSync(args.file).size;
+  const size = fs12.statSync(args.file).size;
   if (!size) throw new Error("produced artifact is empty");
   if (cacheEnabled()) {
     const key = objectKey(args.cacheKey, args.ext);
@@ -34462,7 +34723,7 @@ async function uploadArtifact(args) {
     throw new Error("R2 artifact storage is required in production queue mode");
   }
   if (size > INLINE_RESULT_MAX) throw new Error("R2 bucket not configured \u2014 cannot deliver >8MB result");
-  const buf = fs11.readFileSync(args.file);
+  const buf = fs12.readFileSync(args.file);
   return {
     sent: size,
     total: size,
@@ -34473,7 +34734,7 @@ async function uploadArtifact(args) {
   };
 }
 async function previewArtifactResult(args) {
-  const size = fs11.statSync(args.file).size;
+  const size = fs12.statSync(args.file).size;
   if (!size) throw new Error("produced artifact is empty");
   if (args.liveSession) {
     return {
@@ -34492,7 +34753,7 @@ async function previewArtifactResult(args) {
   if (size > INLINE_RESULT_MAX) {
     throw new Error("preview artifact exceeds the inline delivery cap \u2014 enable the live download lane (WORKER_PUBLIC_URL) for ephemeral preview delivery");
   }
-  const buf = fs11.readFileSync(args.file);
+  const buf = fs12.readFileSync(args.file);
   return {
     sent: size,
     total: size,
@@ -34516,7 +34777,7 @@ async function processTrack(id, spec, signal) {
   }
   let liveSession = null;
   try {
-    if (!fs11.existsSync(staged.file) || fs11.statSync(staged.file).size !== staged.size || staged.size <= 0) {
+    if (!fs12.existsSync(staged.file) || fs12.statSync(staged.file).size !== staged.size || staged.size <= 0) {
       throw new Error("produced track artifact failed size validation");
     }
     const gotDuration = await probeFileDuration(staged.file);
@@ -34716,9 +34977,9 @@ async function workerRegistryHeartbeat() {
 function bearerAuthorized(header, expected) {
   const got = /^Bearer\s+(.+)$/i.exec(header ?? "")?.[1]?.trim() ?? "";
   if (!expected || !got) return false;
-  return crypto13.timingSafeEqual(
-    crypto13.createHash("sha256").update(got).digest(),
-    crypto13.createHash("sha256").update(expected).digest()
+  return crypto14.timingSafeEqual(
+    crypto14.createHash("sha256").update(got).digest(),
+    crypto14.createHash("sha256").update(expected).digest()
   );
 }
 async function readyRedisReachable() {
