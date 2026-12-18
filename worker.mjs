@@ -29621,7 +29621,7 @@ async function playplayProxyEnv() {
     tokenFile,
     "--cert-dir",
     certDir
-  ], { env: { ...process.env, ...PY_ENV }, windowsHide: true });
+  ], { env: { ...process.env, ...PY_ENV }, windowsHide: true, stdio: ["ignore", "pipe", "ignore"] });
   const ready = await new Promise((resolve) => {
     let buf = "";
     const done = (v) => {
