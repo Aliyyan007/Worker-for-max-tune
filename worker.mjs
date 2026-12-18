@@ -29458,7 +29458,7 @@ var init_amazon = __esm({
 });
 
 // lib/platforms/native-tools.ts
-import { spawn as spawn3 } from "child_process";
+import { execFileSync, spawn as spawn3 } from "child_process";
 import { Readable as Readable2 } from "stream";
 import fs6 from "fs";
 import path5 from "path";
@@ -29597,6 +29597,85 @@ function spotiripCredsFile() {
 function spotiripUsable() {
   return spotiripBin() !== null && spotiripCredsFile() !== null;
 }
+async function playplayProxyEnv() {
+  const sessionBlob = spotifyCredFile();
+  if (!sessionBlob) return null;
+  const workDir = fs6.mkdtempSync(path5.join(os.tmpdir(), "ppproxy-"));
+  const tokenFile = path5.join(workDir, "km.token");
+  try {
+    await runNativeTool(PY_BIN, [
+      path5.join(process.cwd(), "tools", "spotify-km-token.py"),
+      "--creds",
+      sessionBlob,
+      "--out",
+      tokenFile
+    ], PY_ENV, 9e4);
+  } catch {
+    fs6.rmSync(workDir, { recursive: true, force: true });
+    return null;
+  }
+  const certDir = path5.join(process.cwd(), "data", "pp-proxy");
+  const child = spawn3(PY_BIN, [
+    path5.join(process.cwd(), "tools", "spotify-pp-proxy.py"),
+    "--token-file",
+    tokenFile,
+    "--cert-dir",
+    certDir
+  ], { env: { ...process.env, ...PY_ENV }, windowsHide: true });
+  const ready = await new Promise((resolve) => {
+    let buf = "";
+    const done = (v) => {
+      clearTimeout(t2);
+      resolve(v);
+    };
+    const t2 = setTimeout(() => done(null), 3e4);
+    child.stdout.on("data", (d2) => {
+      buf += d2.toString();
+      const line = buf.split(/\r?\n/)[0];
+      if (line.startsWith("{")) {
+        try {
+          done(JSON.parse(line));
+        } catch {
+          done(null);
+        }
+      }
+    });
+    child.on("exit", () => done(null));
+    child.on("error", () => done(null));
+  });
+  if (!ready) {
+    child.kill("SIGKILL");
+    fs6.rmSync(workDir, { recursive: true, force: true });
+    return null;
+  }
+  if (process.platform === "win32") {
+    try {
+      execFileSync("certutil", ["-user", "-addstore", "Root", ready.ca], { stdio: "ignore" });
+    } catch {
+    }
+  }
+  const proxy = `http://127.0.0.1:${ready.port}`;
+  const cleanup = () => {
+    try {
+      child.kill("SIGKILL");
+    } catch {
+    }
+    try {
+      fs6.rmSync(workDir, { recursive: true, force: true });
+    } catch {
+    }
+  };
+  const env = {
+    HTTPS_PROXY: proxy,
+    HTTP_PROXY: proxy,
+    https_proxy: proxy,
+    http_proxy: proxy
+  };
+  if (process.platform !== "win32") {
+    env.SSL_CERT_FILE = ready.bundle;
+  }
+  return { env, cleanup };
+}
 async function downloadSpotifyViaSpotirip(trackId) {
   const bin = spotiripBin();
   if (!bin) throw new Error("spotirip_not_provisioned: bin/spotirip-lossless missing \u2014 run tools/provision-spotirip.mjs");
@@ -29617,32 +29696,40 @@ async function downloadSpotifyViaSpotirip(trackId) {
   const env = ffmpegDir ? { PATH: `${ffmpegDir}${path5.delimiter}${process.env.PATH ?? ""}` } : {};
   const url2 = `https://open.spotify.com/track/${trackId}`;
   const invocation = spotiripInvocation(bin);
-  const { out, err, code } = await withLibrespotLock(() => {
+  const { out, err, code } = await withLibrespotLock(async () => {
     const override = applySpotiripClientOverride(process.cwd(), bin);
     if (override === "applied") {
       console.log("[spotirip] applied client.json override from data/playplay-client.json");
     }
-    return runNativeToolFull(
-      invocation.cmd,
-      [
-        ...invocation.preArgs,
-        "--credentials",
-        creds,
-        "-o",
-        outDir,
-        "--output-template",
-        "audio.{ext}",
-        "--audio-quality",
-        "best",
-        "--concurrent",
-        "1",
-        "--on-duplicate",
-        "replace",
-        url2
-      ],
-      env,
-      SPOTIRIP_TIMEOUT_MS
-    );
+    const proxy = await playplayProxyEnv();
+    if (proxy) {
+      console.log("[spotirip] playplay auth proxy active \u2014 Authorization rewritten to keymaster streaming token");
+    }
+    try {
+      return await runNativeToolFull(
+        invocation.cmd,
+        [
+          ...invocation.preArgs,
+          "--credentials",
+          creds,
+          "-o",
+          outDir,
+          "--output-template",
+          "audio.{ext}",
+          "--audio-quality",
+          "best",
+          "--concurrent",
+          "1",
+          "--on-duplicate",
+          "replace",
+          url2
+        ],
+        { ...env, ...proxy?.env ?? {} },
+        SPOTIRIP_TIMEOUT_MS
+      );
+    } finally {
+      proxy?.cleanup();
+    }
   });
   let produced = null;
   try {
