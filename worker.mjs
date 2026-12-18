@@ -29697,10 +29697,11 @@ async function downloadSpotifyViaWebSession(trackId) {
     session = spotifyWebSessionFile();
   }
   if (!session) throw new Error("no_credentials: no Spotify web session \u2014 set SPOTIFY_WEB_SESSION_JSON or import session:spotify-web");
-  const outFile = tmpOutPath("spotify-wv", "m4a");
+  const outBase = path5.join(os.tmpdir(), `spotify-wv-${Date.now()}-${crypto10.randomBytes(4).toString("hex")}`);
+  let producedPath = null;
   const cleanup = () => {
     try {
-      fs6.rmSync(outFile, { force: true });
+      if (producedPath) fs6.rmSync(producedPath, { force: true });
     } catch {
     }
   };
@@ -29714,7 +29715,7 @@ async function downloadSpotifyViaWebSession(trackId) {
   const { out, err, code } = await withLibrespotLock(
     () => runNativeToolFull(
       PY_BIN,
-      [path5.join(process.cwd(), "tools", "spotify-widevine.py"), "--track", trackId, "--out", outFile],
+      [path5.join(process.cwd(), "tools", "spotify-widevine.py"), "--track", trackId, "--out", outBase],
       env,
       SPOTIFY_WV_TIMEOUT_MS
     )
@@ -29723,10 +29724,10 @@ async function downloadSpotifyViaWebSession(trackId) {
   try {
     const lines = out.trim().split(/\r?\n/).filter(Boolean);
     const parsed = JSON.parse(lines[lines.length - 1] ?? "");
-    if (parsed?.file && parsed?.size) produced = parsed;
+    if (parsed?.file && parsed?.size && fs6.existsSync(parsed.file)) produced = parsed;
   } catch {
   }
-  if (code !== 0 || !produced || !fs6.existsSync(outFile)) {
+  if (code !== 0 || !produced) {
     cleanup();
     const probe = `${err}
 ${out}`.slice(-2400);
@@ -29748,7 +29749,9 @@ ${out}`.slice(-2400);
     }
     throw new Error(`spotify-widevine failed (exit ${code ?? "?"}): ${tail || "no output"}`);
   }
-  return { file: outFile, format: "m4a", size: produced.size, cleanup };
+  producedPath = produced.file;
+  if (produced.note) console.log(`[spotify-wv] ${produced.note}`);
+  return { file: produced.file, format: produced.format === "flac" ? "flac" : "m4a", size: produced.size, cleanup };
 }
 function resolvePythonBin() {
   const envValue = process.env.NATIVE_PYTHON?.trim();
